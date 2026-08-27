@@ -1443,3 +1443,44 @@ and the commit history from `ab20eca` onward; summary here:
   the full-corpus harness run produces a **byte-identical `.trec` file**
   to the pre-fix baseline (nDCG@10 still exactly 0.7314) -- none of this
   pass touched the ranking model.
+
+### Final packaging and clean-room test (Sections 18-19)
+
+`git archive --format=zip --prefix=2023CS10076/ -o ../2023CS10076.zip HEAD`
+from the committed tree, then, in a completely separate directory: fresh
+extraction, a **brand-new** `python3.12 -m venv` (not the dev venv used
+throughout this project), `pip install -r requirements.txt`, `cd
+submission && python setup.py build_ext --inplace`, full test suite,
+toy harness, and the full released-dataset harness (corpus copied in
+from the existing download -- the download script itself didn't change,
+so re-running it would only cost time, not add verification value).
+
+**This caught a real, submission-blocking bug**: `python setup.py
+build_ext --inplace` failed in the fresh venv with `ModuleNotFoundError:
+No module named 'setuptools'`. `pybind11.setup_helpers` imports `from
+setuptools import Extension`, falling back to the stdlib `distutils`
+only if that fails -- and `distutils` was removed from the standard
+library in Python 3.12. My own dev venv had `setuptools` installed
+manually from early setup (`pip install --upgrade pip setuptools wheel`,
+several sessions before any of this submission-readiness work started),
+which silently masked that `requirements.txt` never declared it as a
+dependency. Since the grading machine's environment is exactly Python
+3.12.3, this would have failed there too. Fixed by adding
+`setuptools>=68` to `requirements.txt`; re-verified in a second, fresh
+venv before repackaging.
+
+After the fix, redid the full archive + clean-room cycle end to end:
+
+| Check | Result |
+|---|---|
+| No `.so` in fresh extraction | PASS |
+| Fresh venv + `pip install -r requirements.txt` | PASS |
+| `cd submission && python setup.py build_ext --inplace` | PASS |
+| `pytest -q` (44 tests) | PASS |
+| Toy harness | PASS (nDCG@10=0.8841, matches working-tree run) |
+| Full released-dataset harness | PASS (nDCG@10=0.7314, MAP@10=0.0181, MRR=0.9525, P@10=0.8060 -- exact) |
+| `.trec` output vs. the frozen working-tree reference | **byte-identical** |
+
+This is the strongest available confirmation that the submission is
+reproducible from nothing but the ZIP: a stranger's machine, not this
+one, not this session's already-populated dev environment.
