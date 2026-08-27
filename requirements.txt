@@ -10,10 +10,21 @@ pytest>=7.0
 Cython>=3.0
 
 # Build-time dependency for the compiled C++ core (submission/cpp/*) —
-# see setup.py and docs/SUBMISSION_INTERFACE.md, "Compiled extensions".
-# Only needed to build submission._core (via `python setup.py
-# build_ext --inplace`); not imported by the submission at runtime.
+# see submission/setup.py and docs/SUBMISSION_INTERFACE.md, "Compiled
+# extensions". Only needed to build submission._core (via `cd submission
+# && python setup.py build_ext --inplace`); not imported at runtime.
 pybind11>=2.11
+
+# setup.py itself needs setuptools (pybind11.setup_helpers imports
+# `from setuptools import Extension`, falling back to the stdlib
+# `distutils` only if that fails -- and `distutils` was removed from the
+# standard library in Python 3.12, so without this line the extension
+# build fails outright on a bare venv that doesn't happen to have
+# setuptools pre-installed. Confirmed by a clean-room test: a fresh
+# `python3.12 -m venv` + `pip install -r requirements.txt` (no manual
+# `pip install setuptools` beforehand) failed with `ModuleNotFoundError:
+# No module named 'setuptools'` until this was added.
+setuptools>=68
 
 # Needed only for scripts/download_full_corpus.py (fetching the real
 # assignment corpus). Not required to run the toy set or the harness itself.
