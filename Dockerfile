@@ -1,8 +1,10 @@
 # Pinned, minimal image so the grading harness runs your submission
 # identically regardless of local setup (assignment Section 5,
 # "Containerisation"). Course staff run every submission through this
-# same image at grading time.
-FROM python:3.11-slim
+# same image at grading time. Pinned to 3.12.3 to match the assignment
+# spec's stated grading machine exactly (Ubuntu 24.04.3 LTS, Python
+# 3.12.3, GCC/G++ 13.3.0).
+FROM python:3.12.3-slim
 
 WORKDIR /repo
 

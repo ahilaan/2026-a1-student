@@ -21,7 +21,9 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          # Matches the assignment spec's stated grading machine exactly
+          # (Ubuntu 24.04.3 LTS, Python 3.12.3, GCC/G++ 13.3.0).
+          python-version: "3.12.3"
 
       - name: Install dependencies
         run: pip install -r requirements.txt

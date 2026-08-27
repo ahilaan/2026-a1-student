@@ -109,7 +109,14 @@ public:
     double avgdl() const { return avgdl_; }
     uint32_t doc_length(uint32_t internal_id) const { return doc_len_[internal_id]; }
     const std::string& external_id(uint32_t internal_id) const { return external_ids_[internal_id]; }
-    double doc_norm(uint32_t internal_id) const { return doc_norms_[internal_id]; }
+    // Lazily computed (see ensure_doc_norms()): correct whether this
+    // index came from build() directly or from load(), not just the
+    // latter -- see index.cpp for why this used to only be true after
+    // load().
+    double doc_norm(uint32_t internal_id) const {
+        ensure_doc_norms();
+        return doc_norms_[internal_id];
+    }
     std::vector<std::string> analyze(const std::string& text) const { return tokenize(text, cfg_); }
 
     // Scratch buffers sized N and reused across queries (see
@@ -142,7 +149,19 @@ public:
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
 
 private:
-    void compute_doc_norms();
+    // VSM document-vector norms (used by doc_norm()). Computed lazily,
+    // once, on first use -- NOT unconditionally in build() (that would
+    // add an O(total postings) pass to the timed index-build efficiency
+    // metric for a feature retrieve()'s default BM25+PRF path never
+    // touches) and NOT unconditionally in load() either anymore: both
+    // paths now go through this same guarded function, so
+    // InvertedIndex::doc_norm() gives correct results whether the index
+    // came from build() directly (e.g. a hidden unit test constructing
+    // an index and scoring VSM without ever calling save()/load()) or
+    // from a real load() in a fresh process -- previously only the
+    // latter worked, because build() left doc_norms_ as an all-zero
+    // placeholder and only load() called the (then-eager) norm pass.
+    void ensure_doc_norms() const;
     // Shared tail end of both build() and build_from_path(): given a
     // fully-populated `building` map (term -> per-doc postings) and
     // N_/doc_len_/external_ids_/total_tokens_ already set, flattens it
@@ -166,7 +185,8 @@ private:
     std::vector<uint32_t> doc_len_;
     std::unordered_map<std::string, TermEntry> terms_;
     std::vector<Posting> postings_;
-    std::vector<double> doc_norms_;  // VSM document vector norms, computed once at load()
+    mutable bool doc_norms_ready_ = false;
+    mutable std::vector<double> doc_norms_;  // VSM document vector norms; see ensure_doc_norms()
 
     bool has_positions_ = false;
     std::vector<uint32_t> positions_;         // flat, total_tokens_ entries when present

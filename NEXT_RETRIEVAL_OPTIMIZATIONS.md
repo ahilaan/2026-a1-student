@@ -1383,3 +1383,63 @@ Explicitly deprioritized rather than tried-and-rejected:
   for the second, expanded-query pass too). Per instruction: don't risk
   a stable, working system chasing milliseconds that don't move the
   efficiency score.
+
+## Submission-readiness pass (SUBMISSION_READINESS_FIX_PLAN.md)
+
+With the ranking model frozen (analyzer=stopwords+stem, BM25 k1=2.4/
+b=0.6, PRF feedback_docs=60/expansion_terms=20/weight=0.25, partial_sort,
+delta+varint postings), a second pass made the system correct under
+every required control flow and safe to package, without touching the
+ranking model itself. Full detail lives in `SUBMISSION_READINESS_FIX_PLAN.md`
+and the commit history from `ab20eca` onward; summary here:
+
+- **Rebased onto the official starter's `8309d43` ("Support compiled
+  extensions")** and moved the build definition to `submission/setup.py`
+  (sources/extension name relative to `submission/`, matching the
+  official CI/Dockerfile which both run `python setup.py build_ext
+  --inplace` with `submission/` as the working directory) — the old
+  root-level `setup.py` was removed to avoid two competing build
+  definitions.
+- **Fixed a real correctness bug**: VSM's document norms were only ever
+  computed in `load()`, so a hidden test constructing an index via
+  `build()` directly and scoring VSM without `save()`/`load()` would get
+  a silently-wrong all-zero similarity for every document. Fixed with a
+  lazy `ensure_doc_norms()` (same pattern already used for PRF's forward
+  index), called from `doc_norm()` itself so it's correct regardless of
+  which control-flow path reached it; `load()` still calls it eagerly
+  (unscored load time) to avoid a latency spike on whichever query first
+  uses VSM. Regression test: `tests/test_required_components.py::
+  test_vsm_direct_build_matches_hand_computed_value` (fails on the old
+  code, passes now).
+- **Added `tests/test_required_components.py`** (20 tests): Boolean AND/
+  OR, plain BM25, and the shipped PRF scorer tested independently of
+  each other and of the harness, plus edge cases (empty query, all-OOV
+  query, k<=0, k=1, k > matches, single-document corpus, a term in every
+  document, stopwords+stemming enabled) across every scorer.
+- **Added `tests/test_persistence_robustness.py`** (7 tests): a
+  truncated/corrupt `index_dir` (short postings.bin, short meta.bin, bad
+  magic, empty file, missing file) now raises `RuntimeError` cleanly
+  instead of silently decoding garbage — `read_u8/u32/u64/f64/str` all
+  check the stream after every read, and the postings decode loop
+  verifies doc ids are strictly increasing within a term and in range.
+  Also verified build-determinism: two independent builds of the same
+  corpus produce byte-identical persisted files and byte-identical
+  retrieval output, both on a small hand-built corpus and on the full
+  171K-document corpus (sha256 of every persisted file matched).
+- **Docker/CI pinned to Python 3.12.3** (was 3.11, which predates the
+  assignment spec's stated grading machine, Ubuntu 24.04.3 LTS/Python
+  3.12.3/GCC 13.3.0) in both `Dockerfile` and
+  `.github/workflows/conformance.yml`.
+- **Systems stress test** (Section 15): a synthetic ~514K-document corpus
+  (the real 171K corpus duplicated 3x with distinct doc_ids -- not used
+  for any ranking-quality decision, purely a memory/scaling check since
+  the assignment leaves open that the real held-out corpus could be
+  larger) built and queried cleanly: peak build RSS 684MB, peak load+
+  query RSS 829MB (both against an 8GB budget), index size 90MB, mean
+  query latency 16.2ms, max 23.4ms, all 50 queries returned well-formed
+  10-result rankings. No memory or correctness concern at this scale.
+- Confirmed after every fix above: full `pytest` suite green (44 tests:
+  17 original + 20 required-components + 7 persistence-robustness), and
+  the full-corpus harness run produces a **byte-identical `.trec` file**
+  to the pre-fix baseline (nDCG@10 still exactly 0.7314) -- none of this
+  pass touched the ranking model.
