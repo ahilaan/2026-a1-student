@@ -1,0 +1,17 @@
+# Controls what `git archive` includes when building the Moodle
+# submission ZIP (see NEXT_RETRIEVAL_OPTIMIZATIONS.md's packaging
+# section) -- does NOT remove anything from the repository itself, only
+# from archive output. The assignment's required top-level structure
+# (Section "file structure in each submission must be exactly as
+# follows") lists only: assignment1.tex, conftest.py, data/, Dockerfile,
+# docs/, harness/, README.md, requirements.txt, runs/, scripts/,
+# submission/, tests/. Everything below is working-repo-only material
+# (planning docs, the assignment spec PDF, CI config, this file itself)
+# that isn't part of that list.
+IR_A1_PLAN_README.md export-ignore
+NEXT_RETRIEVAL_OPTIMIZATIONS.md export-ignore
+SUBMISSION_READINESS_FIX_PLAN.md export-ignore
+assignment1.pdf export-ignore
+.github export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
