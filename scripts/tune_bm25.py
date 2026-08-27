@@ -1,28 +1,28 @@
 #!/usr/bin/env python
 """
 scripts/tune_bm25.py — analyzer (stopwords/stemming) + BM25 (k1, b)
-parameter search with nested 5-fold cross-validation over the released
-dev topics, per the assignment's warning about overfitting to a public
-dev set (Section 1.1's learning objectives) and IR_A1_PLAN_README.md
-Section 2.11's "robust tuning, not dev-set chasing".
+parameter search with 5-fold held-out parameter validation over the
+released dev topics, per the assignment's warning about overfitting to
+a public dev set (Section 1.1's learning objectives) and the general
+principle of robust tuning rather than dev-set chasing.
 
-Why nested CV, not a single grid search over all 50 dev topics:
+Why fold-validation, not a single grid search over all 50 dev topics:
   - We only ever have the 50 released dev topics; the held-out topics
     used for real grading are never available to us. A plain grid
     search that picks the single best-scoring (k1, b) on all 50 topics
     cannot tell us whether that pick reflects a genuine improvement or
     noise from a handful of topics.
-  - Nested CV addresses this directly: for each of 5 folds, the winning
+  - This addresses that directly: for each of 5 folds, the winning
     candidate is selected using only the OTHER 4 folds (40 topics), then
     scored on the held-out fold (10 topics never used in that
     selection). Five independent held-out estimates, plus whether
     different folds agree on a similar winner, is the actual overfitting
     signal -- not a single number.
   - The final config shipped to submission/retrieve.py is chosen from
-    ALL 50 topics only after the nested-CV diagnostic above shows the
-    selection is stable (similar winners per fold, held-out scores close
-    to training-fold scores) -- see the printed report's "STABILITY
-    CHECK" section.
+    ALL 50 topics only after the fold-validation diagnostic above shows
+    the selection is stable (similar winners per fold, held-out scores
+    close to training-fold scores) -- see the printed report's
+    "STABILITY CHECK" section.
 
 k1/b only affect scoring, not the index, so the index is built once per
 analyzer config (4 total), not once per grid point -- the grid sweep

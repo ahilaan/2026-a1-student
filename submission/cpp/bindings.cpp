@@ -63,7 +63,7 @@ PYBIND11_MODULE(_core, m) {
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75)
         // --- experimental scorers (submission/cpp/custom_scorer.{h,cpp}); ---
-        // --- see NEXT_RETRIEVAL_OPTIMIZATIONS.md for what each one is. ------
+        // --- see that file's header comments for what each one is. ---------
         .def("coverage_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double lambda,
                 bool multiplicative) { return coverage_score(idx, query, k, k1, b, lambda, multiplicative); },

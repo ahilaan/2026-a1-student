@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """
-scripts/error_analysis.py — idea 8 in NEXT_RETRIEVAL_OPTIMIZATIONS.md:
-inspect the worst-performing dev topics under the tuned BM25 config
+scripts/error_analysis.py — inspect the worst-performing dev topics
+under the tuned BM25 config
 before adding any more features, so the next feature (if any) is chosen
 because the data shows a concrete failure mode, not because it sounds
 sophisticated.

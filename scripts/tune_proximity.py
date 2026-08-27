@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """
 scripts/tune_proximity.py — measures whether the proximity bonus
-(submission/cpp/custom_scorer.cpp's proximity_score, idea 5 in
-NEXT_RETRIEVAL_OPTIMIZATIONS.md) is worth its systems cost: nDCG@10/
-MAP@10 gain via the same nested 5-fold CV used for BM25 tuning and the
+(submission/cpp/custom_scorer.cpp's proximity_score) is worth its
+systems cost: nDCG@10/MAP@10 gain via the same 5-fold held-out
+validation used for BM25 tuning and the
 ideas-2-4 ablation, AND the index-size and query-latency cost of the
 positional data it requires -- unlike ideas 2-4, this one changes what
 the index stores, not just how existing statistics are scored.
@@ -122,7 +122,7 @@ def main():
     print(f"mean query latency: plain BM25={bm25_latency_ms:.3f}ms  proximity={prox_latency_ms:.3f}ms  "
           f"({prox_latency_ms / bm25_latency_ms:.1f}x)")
 
-    # ---- Quality: nested CV over (mode, lambda), same shape as before --
+    # ---- Quality: 5-fold CV over (mode, lambda), same shape as before --
     per_topic: Dict[Tuple, Dict[str, Dict[str, float]]] = {}
     candidates: List[Tuple[str, float]] = []
     for mode, lam in itertools.product(MODES, LAMBDA_GRID):

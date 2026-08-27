@@ -465,8 +465,8 @@ void InvertedIndex::ensure_doc_norms() const {
 
 void InvertedIndex::save(const std::string& index_dir, bool with_positions) const {
     // v2: delta-encoded, varint-packed postings (Section 1.13's
-    // recommended first compression scheme; NEXT_RETRIEVAL_OPTIMIZATIONS.md
-    // idea 10) -- see index.h's on-disk format comment for the exact
+    // recommended first compression scheme) -- see index.h's on-disk
+    // format comment for the exact
     // layout. Confined to this function and load() below;
     // postings_for()'s contract to callers is unaffected either way.
     bool persist_positions = with_positions && has_positions_;

@@ -4,8 +4,8 @@ submission/custom_scorer.py — experimental combined/custom scorers.
 Not required, but explicitly called out in the assignment (Section 4.1)
 as "where separation in the leaderboard tends to happen." Each function
 here is a thin adapter over one of the from-scratch scorers in
-submission/cpp/custom_scorer.{h,cpp} — see NEXT_RETRIEVAL_OPTIMIZATIONS.md
-for what each idea is and why, and scripts/tune_bm25.py's nested-CV
+submission/cpp/custom_scorer.{h,cpp} — see each function's header
+comment there for what it is and why, and scripts/tune_custom_scorer.py's
 ablation sweep (runs/tuning_results.json / runs/custom_scorer_ablation.json)
 for which ones actually earned a place in submission/retrieve.py's
 default vs. which were tried and rejected. bm25.py stays the exact
@@ -87,7 +87,7 @@ def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_doc
     re-scores using the original query terms plus expansion terms drawn
     from the top `feedback_docs` initial results, at `expansion_weight`.
     See scripts/error_analysis.py for why (vocabulary mismatch) and
-    scripts/tune_prf.py / runs/prf_ablation.json for the nested-CV
+    scripts/tune_prf.py / runs/prf_ablation.json for the fold-validation
     evidence this is a real, not noise-level, improvement -- currently
     the only experimental scorer that cleared that bar (see
     submission/retrieve.py)."""

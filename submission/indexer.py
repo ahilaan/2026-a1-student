@@ -8,8 +8,7 @@ scratch in C++, not here. This file exists so the rest of the Python
 codebase (retrieve.py, boolean_vsm.py, bm25.py) has a stable, documented
 Python-side handle to that index, and so a plain-Python tokenize() is
 available for quick inspection/tests without touching the compiled
-extension. See IR_A1_PLAN_README.md, Section 2.2-2.4, for the overall
-architecture and why the core moved to C++.
+extension.
 """
 import re
 from typing import List, Tuple

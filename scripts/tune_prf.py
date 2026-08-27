@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 """
-scripts/tune_prf.py — nested 5-fold CV ablation for pseudo-relevance
-feedback (submission/cpp/custom_scorer.cpp's prf_score, idea 9 in
-NEXT_RETRIEVAL_OPTIMIZATIONS.md), against the tuned BM25 baseline.
-Same fold split (seed=42) as scripts/tune_bm25.py / tune_custom_scorer.py
-/ tune_proximity.py so results are directly comparable.
+scripts/tune_prf.py — 5-fold held-out validation ablation for
+pseudo-relevance feedback (submission/cpp/custom_scorer.cpp's prf_score),
+against the tuned BM25 baseline. Same fold split (seed=42) as
+scripts/tune_bm25.py / tune_custom_scorer.py / tune_proximity.py so
+results are directly comparable.
 
 PRF's own topic-drift risk (documented in prf_score's own header comment)
-is exactly why this uses the same nested-CV discipline as everything
+is exactly why this uses the same fold-validation discipline as everything
 else, not a single dev-set grid search -- a hand-inspection of 4 queries
 during development (see conversation/report) already showed PRF can
 swing a single topic's nDCG@10 by +0.48 or -0.08 depending on whether the

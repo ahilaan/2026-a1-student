@@ -21,8 +21,8 @@ struct TermEntry {
 // structure through its public accessors only.
 //
 // On-disk format (index_dir/, version 2 — delta-encoded, varint-packed
-// postings; see NEXT_RETRIEVAL_OPTIMIZATIONS.md idea 10 for the
-// before/after index-size measurement. v1, fixed 8-bytes/posting with an
+// postings; measured ~69% smaller than v1 on the full dev corpus.
+// v1, fixed 8-bytes/posting with an
 // explicit per-term offset stored in terms.bin, is superseded -- the
 // magic string changed so an old index_dir is rejected with a clear
 // error rather than silently misread):

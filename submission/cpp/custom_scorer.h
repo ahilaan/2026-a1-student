@@ -11,10 +11,10 @@ namespace sparseidx {
 // (assignment Section 4.1: "any linear or non-linear combination of the
 // above signals... this is where separation in the leaderboard tends to
 // happen"). bm25.cpp/bm25.h stay the exact required vanilla BM25
-// implementation; every idea here is evaluated by scripts/tune_bm25.py's
-// nested-CV methodology before anything is wired into retrieve.py's
-// default -- see NEXT_RETRIEVAL_OPTIMIZATIONS.md for the rationale
-// behind each one.
+// implementation; every idea here is evaluated by scripts/tune_*.py's
+// 5-fold held-out validation methodology before anything is wired into
+// retrieve.py's default -- see each function's header comment below for
+// the rationale behind it.
 
 // Query-term coverage / coordination bonus on top of BM25: rewards a
 // document for matching more of the query's DISTINCT terms, not just
@@ -90,9 +90,8 @@ std::vector<std::pair<std::string, double>> proximity_score(const InvertedIndex&
                                                               int k, double k1, double b, double lambda,
                                                               const std::string& mode);
 
-// Pseudo-relevance feedback / query expansion (idea 9,
-// NEXT_RETRIEVAL_OPTIMIZATIONS.md) -- justified by error_analysis.py
-// showing vocabulary mismatch (e.g. "COVID-19" vs "SARS-CoV-2" vs
+// Pseudo-relevance feedback / query expansion -- justified by
+// error_analysis.py showing vocabulary mismatch (e.g. "COVID-19" vs "SARS-CoV-2" vs
 // "coronavirus" tokenizing to disjoint terms) as a recurring failure
 // mode of the tuned BM25 baseline. Rocchio-style, three phases:
 //   1. Run the original query, take the top `feedback_docs` results as

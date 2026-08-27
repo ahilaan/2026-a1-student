@@ -1,16 +1,16 @@
 #!/usr/bin/env python
 """
 scripts/tune_custom_scorer.py — ablation sweep for the experimental
-scorers in submission/cpp/custom_scorer.{h,cpp} / NEXT_RETRIEVAL_OPTIMIZATIONS.md
-(query-term coverage bonus, BM25+, BM25L, BM25/VSM fusion), against the
-already-tuned BM25 baseline (analyzer=stopwords+stem, k1=2.4, b=0.6 --
-see scripts/tune_bm25.py). Same nested 5-fold CV methodology and the
-SAME fold split (fixed seed=42) as that script, so results are directly
-comparable and none of these get credit for topics the BM25 tuning
-already "saw" in a different split.
+scorers in submission/cpp/custom_scorer.{h,cpp} (query-term coverage
+bonus, BM25+, BM25L, BM25/VSM fusion), against the already-tuned BM25
+baseline (analyzer=stopwords+stem, k1=2.4, b=0.6 -- see
+scripts/tune_bm25.py). Same 5-fold held-out validation methodology and
+the SAME fold split (fixed seed=42) as that script, so results are
+directly comparable and none of these get credit for topics the BM25
+tuning already "saw" in a different split.
 
-Each family gets a small sweep (per NEXT_RETRIEVAL_OPTIMIZATIONS.md's
-"avoid a huge hyperparameter grid" guidance) rather than a joint grid
+Each family gets a small sweep (to avoid a huge hyperparameter grid)
+rather than a joint grid
 across all of them -- these are meant to be evaluated as independent
 candidate replacements for plain BM25, not composed together in this
 pass.

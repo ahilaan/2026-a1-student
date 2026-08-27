@@ -12,7 +12,7 @@
 namespace sparseidx {
 namespace {
 
-// NEXT_RETRIEVAL_OPTIMIZATIONS.md idea 12: a size-k min-heap alternative
+// A size-k min-heap alternative
 // to top_k_from_scored's std::partial_sort below was implemented and
 // benchmarked (submission._core.Index.benchmark_topk_selection, since
 // removed) on the real shipped PRF workload -- both are O(n log k)

@@ -2,8 +2,8 @@
 Build script for the compiled C++ core (cpp/*) behind the required
 Python entrypoints in retrieve.py. See ../docs/SUBMISSION_INTERFACE.md,
 "Compiled extensions" ("Provide submission/setup.py... run python
-setup.py build_ext --inplace from inside submission/"), and
-../IR_A1_PLAN_README.md for why this exists and how it's wired in.
+setup.py build_ext --inplace from inside submission/") for why this
+exists and how it's wired in.
 
 Run manually with (from inside this directory):
     cd submission

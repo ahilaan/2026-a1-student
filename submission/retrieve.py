@@ -9,8 +9,8 @@ change their signatures, or move them out of this file.
 Architecture: all real indexing/scoring work happens in the C++ core
 under submission/cpp/ (analyzer, inverted index, persistence, Boolean/
 VSM/BM25), reached through the compiled submission._core extension built
-by setup.py (see docs/SUBMISSION_INTERFACE.md, "Compiled extensions", and
-IR_A1_PLAN_README.md for why). This file and the other submission/*.py
+by setup.py (see docs/SUBMISSION_INTERFACE.md, "Compiled extensions").
+This file and the other submission/*.py
 modules are thin Python adapters: build_index() hands the parsed corpus
 to InvertedIndex.build()+save(); load_index() reconstructs it and wires
 bm25.py/boolean_vsm.py's module-level state; retrieve() calls the wired
@@ -29,11 +29,11 @@ from typing import List, Optional, Tuple
 from submission import bm25, boolean_vsm, custom_scorer
 from submission.indexer import InvertedIndex
 
-# Analyzer + BM25 config, chosen by scripts/tune_bm25.py's nested 5-fold
-# cross-validation over the released dev topics (data/full/), not a
-# single dev-set grid search -- see the script's module docstring and the
-# run this was selected from (runs/tuning_results.json) for the full
-# methodology and results. All 5 outer CV folds independently selected
+# Analyzer + BM25 config, chosen by scripts/tune_bm25.py's 5-fold
+# held-out parameter validation over the released dev topics (data/full/),
+# not a single dev-set grid search -- see the script's module docstring
+# and the run this was selected from (runs/tuning_results.json) for the
+# full methodology and results. All 5 folds independently selected
 # this same analyzer config and b, with k1 clustered at 2.0-2.4; a wider
 # k1 sweep (up to 10.0) confirmed nDCG@10 peaks smoothly at k1=2.4 rather
 # than being cut off at a grid edge. Full-dev-set nDCG@10 with this
@@ -45,10 +45,10 @@ _BM25_K1 = 2.4
 _BM25_B = 0.6
 
 # Pseudo-relevance feedback (submission/cpp/custom_scorer.cpp's
-# prf_score), chosen by scripts/tune_prf.py's nested 5-fold CV (same
-# fold split as the BM25 tuning above) over the tuned-BM25 base -- see
-# NEXT_RETRIEVAL_OPTIMIZATIONS.md idea 9 and scripts/error_analysis.py
-# for why: the worst dev topics showed genuine, recurring vocabulary
+# prf_score), chosen by scripts/tune_prf.py's 5-fold held-out validation
+# (same fold split as the BM25 tuning above) over the tuned-BM25 base --
+# see scripts/error_analysis.py for why: the worst dev topics showed
+# genuine, recurring vocabulary
 # mismatch (e.g. "COVID-19"/"SARS-CoV-2"/"coronavirus" tokenizing to
 # disjoint terms), which is exactly the failure mode PRF targets. Unlike
 # every other idea tried (query-term coverage, BM25+VSM fusion, BM25+/L,

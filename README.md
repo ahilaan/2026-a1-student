@@ -25,15 +25,17 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   (`tests/test_required_components.py`) regardless of whether the index
   came from a direct `build()` or the real `build()`→`save()`→
   fresh-process `load()` path the grading harness uses.
-- **Shipped scorer**: BM25 (`k1=2.4, b=0.6`, chosen by nested 5-fold
-  cross-validation on the released dev topics) plus pseudo-relevance
-  feedback (`feedback_docs=60, expansion_terms=20, expansion_weight=0.25`
-  — justified by error analysis showing genuine vocabulary mismatch on
-  the worst dev topics, and validated with the same CV discipline plus a
-  leakage audit and a paired-fold significance check). See
-  `NEXT_RETRIEVAL_OPTIMIZATIONS.md` for the complete, dated experiment
-  log of every idea tried — what worked, what didn't, and why — from the
-  first tuning pass through this final config.
+- **Shipped scorer**: BM25 (`k1=2.4, b=0.6`, chosen using 5-fold
+  held-out parameter validation on the released dev topics) plus
+  pseudo-relevance feedback (`feedback_docs=60, expansion_terms=20,
+  expansion_weight=0.25` — justified by error analysis showing genuine
+  vocabulary mismatch on the worst dev topics, and validated with the
+  same fold-validation discipline plus a leakage audit and a paired-fold
+  significance check). The final configuration, and every rejected
+  alternative (query-term coverage, BM25+/BM25L, BM25/VSM fusion,
+  positional proximity), was selected through this dev-set ablation and
+  cross-validation process — see `scripts/tune_*.py` and
+  `scripts/error_analysis.py` for the exact methodology.
 
 On the released dev set (`data/full/`, downloaded via
 `scripts/download_full_corpus.py`): **nDCG@10 = 0.7314, MAP@10 = 0.0181,
@@ -125,9 +127,7 @@ plus the additional tests this submission adds
 | `submission/indexer.py`, `bm25.py`, `boolean_vsm.py`, `custom_scorer.py` | Thin Python adapters over the compiled core (see each file's docstring). |
 | `submission/cpp/` | The actual from-scratch indexing/scoring logic: `analyzer`, `index` (postings + persistence), `boolean`, `vsm`, `bm25`, `custom_scorer` (PRF, plus the rejected experimental scorers, kept for the report), `bindings` (the pybind11 boundary). |
 | `submission/setup.py` | Builds `submission/_core` — run with `cd submission && python setup.py build_ext --inplace`, exactly what CI/Docker/grading do. |
-| `scripts/tune_*.py`, `error_analysis.py` | The tuning/ablation/diagnostic tooling behind every number in `NEXT_RETRIEVAL_OPTIMIZATIONS.md`. |
-| `NEXT_RETRIEVAL_OPTIMIZATIONS.md` | The complete experiment log — every idea tried, in order, with real numbers and the reasoning behind each decision. Start here to understand *why* the system looks the way it does. |
-| `IR_A1_PLAN_README.md` | The original concept map / implementation plan this was built from. |
+| `scripts/tune_*.py`, `error_analysis.py` | The tuning/ablation/diagnostic tooling behind every number reported above — each script's module docstring explains its methodology. |
 
 No existing search/indexing library is used anywhere in `submission/`
 (assignment Academic Integrity section). Standard tokenisation libraries
@@ -151,8 +151,6 @@ stemmer, index, and every scorer are implemented from scratch in C++.
 ├── docs/
 │   ├── SUBMISSION_INTERFACE.md   # the exact, binding interface contract
 │   └── DOCKER_SUBMISSION.md      # what the Dockerfile is for, and the grading trust boundary
-├── NEXT_RETRIEVAL_OPTIMIZATIONS.md   # full experiment log
-├── IR_A1_PLAN_README.md              # original implementation plan
 ├── Dockerfile                 # how course staff run every submission
 └── .github/workflows/conformance.yml   # what runs on every push
 ```
