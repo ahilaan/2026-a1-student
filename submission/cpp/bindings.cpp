@@ -1,0 +1,106 @@
+// submission/cpp/bindings.cpp — the pybind11 boundary between the
+// required Python entrypoints (submission/retrieve.py) and the from-
+// scratch C++ engine in this directory. This file contains no indexing
+// or scoring logic of its own; it only exposes InvertedIndex plus the
+// boolean/vsm/bm25 free functions as one Python-importable `Index`
+// class (submission._core.Index).
+#include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
+
+#include "bm25.h"
+#include "boolean.h"
+#include "custom_scorer.h"
+#include "index.h"
+#include "vsm.h"
+
+namespace py = pybind11;
+using namespace sparseidx;
+
+PYBIND11_MODULE(_core, m) {
+    m.doc() = "Compiled C++ core for the COL7364/764 A1 sparse-retrieval submission: analyzer, "
+              "inverted index, disk persistence, and Boolean/VSM/BM25 scoring. All indexing and "
+              "ranking logic lives in submission/cpp/*.{h,cpp}; this module is only the pybind11 "
+              "call boundary Python uses to reach it.";
+
+    py::class_<InvertedIndex>(m, "Index")
+        .def(py::init<>())
+        .def("build", &InvertedIndex::build, py::arg("doc_ids"), py::arg("texts"),
+             py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
+             "Build the index in memory from parallel doc_id/text lists.")
+        .def("build_from_path", &InvertedIndex::build_from_path, py::arg("corpus_path"),
+             py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
+             "Stream corpus_path directly in C++ and build the index -- Python never "
+             "materializes the corpus or copies it across the pybind11 boundary.")
+        .def("save", &InvertedIndex::save, py::arg("index_dir"), py::arg("with_positions") = false,
+             "Persist the index to index_dir (see index.h for the on-disk layout).")
+        .def_static("load", &InvertedIndex::load, py::arg("index_dir"),
+                    "Reconstruct an Index purely from what save() wrote to index_dir.")
+        .def("document_frequency", &InvertedIndex::document_frequency, py::arg("term"))
+        .def("num_docs", &InvertedIndex::num_docs)
+        .def("avgdl", &InvertedIndex::avgdl)
+        .def("has_positions", &InvertedIndex::has_positions)
+        .def("ensure_forward_index", &InvertedIndex::ensure_forward_index,
+             "Force the (otherwise lazy, built-on-first-use) forward index prf_score() needs to build "
+             "now. retrieve.py's load_index() calls this eagerly so the one-time cost lands during "
+             "load (unscored) rather than smeared into the first retrieve() call's latency (which IS "
+             "scored, as part of mean query latency).")
+        .def("analyze", &InvertedIndex::analyze, py::arg("text"),
+             "Tokenize text with the same AnalyzerConfig this index was built with -- "
+             "for debugging/error-analysis tooling (scripts/error_analysis.py), not the query hot path.")
+        .def("boolean_search",
+             [](const InvertedIndex& idx, const std::string& query, const std::string& mode) {
+                 return boolean_search(idx, query, mode);
+             },
+             py::arg("query"), py::arg("mode") = "and")
+        .def("vsm_score",
+             [](const InvertedIndex& idx, const std::string& query, int k) {
+                 return vsm_score(idx, query, k);
+             },
+             py::arg("query"), py::arg("k"))
+        .def("bm25_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b) {
+                 return bm25_score(idx, query, k, k1, b);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75)
+        // --- experimental scorers (submission/cpp/custom_scorer.{h,cpp}); ---
+        // --- see NEXT_RETRIEVAL_OPTIMIZATIONS.md for what each one is. ------
+        .def("coverage_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double lambda,
+                bool multiplicative) { return coverage_score(idx, query, k, k1, b, lambda, multiplicative); },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("lambda_") = 0.0,
+             py::arg("multiplicative") = true)
+        .def("bm25plus_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double delta) {
+                 return bm25plus_score(idx, query, k, k1, b, delta);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("delta") = 1.0)
+        .def("bm25l_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double delta) {
+                 return bm25l_score(idx, query, k, k1, b, delta);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("delta") = 0.5)
+        .def("fusion_linear_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double alpha,
+                int candidate_pool) { return fusion_linear_score(idx, query, k, k1, b, alpha, candidate_pool); },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("alpha") = 0.8,
+             py::arg("candidate_pool") = 200)
+        .def("fusion_rrf_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double lambda_vsm,
+                double c, int candidate_pool) {
+                 return fusion_rrf_score(idx, query, k, k1, b, lambda_vsm, c, candidate_pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("lambda_vsm") = 1.0,
+             py::arg("c") = 60.0, py::arg("candidate_pool") = 200)
+        .def("proximity_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double lambda,
+                const std::string& mode) { return proximity_score(idx, query, k, k1, b, lambda, mode); },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("lambda_") = 0.0,
+             py::arg("mode") = "smooth")
+        .def("prf_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int expansion_terms, double expansion_weight) {
+                 return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
+             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5);
+}

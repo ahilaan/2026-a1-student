@@ -20,7 +20,14 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Build an optional compiled extension in the same location used at grading.
+# Build the compiled C++ core (submission/cpp/*, exposed as
+# submission._core) here, at image-build time, while network access is
+# still available and before anything is timed against the index-build
+# efficiency metric. See submission/setup.py and
+# docs/SUBMISSION_INTERFACE.md, "Compiled extensions" — the grading
+# container runs with --network none at scoring time, and build_index()
+# itself must never do this. Matches what CI and course staff's grading
+# image both run (working directory: submission/).
 RUN if [ -f submission/setup.py ]; then \
         cd submission && python setup.py build_ext --inplace; \
     fi

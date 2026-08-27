@@ -1,32 +1,108 @@
 """
-submission/custom_scorer.py — optional combined/custom scorer.
+submission/custom_scorer.py — experimental combined/custom scorers.
 
-Not required, but this is explicitly called out in the assignment
-(Section 4.1) as "where separation in the leaderboard tends to happen":
-any linear or non-linear combination of your Boolean/VSM and BM25
-signals, additional features (e.g. proximity/bigram overlap), or your
-own heuristic.
-
-If you use this, wire it in from submission/retrieve.py's retrieve()
-instead of calling a single scorer directly, and describe what you did
-and why in your report (Section 7, "one-paragraph description of your
-final competition entry").
+Not required, but explicitly called out in the assignment (Section 4.1)
+as "where separation in the leaderboard tends to happen." Each function
+here is a thin adapter over one of the from-scratch scorers in
+submission/cpp/custom_scorer.{h,cpp} — see NEXT_RETRIEVAL_OPTIMIZATIONS.md
+for what each idea is and why, and scripts/tune_bm25.py's nested-CV
+ablation sweep (runs/tuning_results.json / runs/custom_scorer_ablation.json)
+for which ones actually earned a place in submission/retrieve.py's
+default vs. which were tried and rejected. bm25.py stays the exact
+required vanilla BM25 implementation; nothing here changes it.
 """
 from typing import List, Tuple
 
 from submission.indexer import InvertedIndex
 
+_INDEX: InvertedIndex = None
+
 
 def build(index: InvertedIndex) -> None:
-    """Called from retrieve.load_index(), not retrieve.build_index() — the
-    harness runs those two in separate processes. Anything this needs at
-    query time either comes from the loaded InvertedIndex or must have
-    been written to index_dir by InvertedIndex.save() (which then counts
-    toward your index-size score)."""
-    raise NotImplementedError
+    """Called from retrieve.load_index() with the just-loaded index."""
+    global _INDEX
+    _INDEX = index
+
+
+def _require_index():
+    if _INDEX is None:
+        raise RuntimeError("custom_scorer.build(index) must be called before scoring.")
+
+
+def coverage_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, lambda_: float = 0.0,
+                    multiplicative: bool = True) -> List[Tuple[str, float]]:
+    """BM25 with a query-term coverage/coordination bonus: rewards
+    documents matching more of the query's distinct terms, not just
+    accumulating weight from one or two. lambda_=0 reduces exactly to
+    plain BM25."""
+    _require_index()
+    return _INDEX._cpp.coverage_score(query, k, k1, b, lambda_, multiplicative)
+
+
+def bm25plus_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, delta: float = 1.0) -> List[Tuple[str, float]]:
+    """BM25+ (Lv & Zhai 2011): adds a small idf-scaled constant so long
+    documents that genuinely contain a query term aren't pushed toward
+    zero contribution by length normalization."""
+    _require_index()
+    return _INDEX._cpp.bm25plus_score(query, k, k1, b, delta)
+
+
+def bm25l_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, delta: float = 0.5) -> List[Tuple[str, float]]:
+    """BM25L (Lv & Zhai 2011): length-normalizes tf before saturation,
+    with a non-negative IDF variant tuned for this exact purpose."""
+    _require_index()
+    return _INDEX._cpp.bm25l_score(query, k, k1, b, delta)
+
+
+def fusion_linear_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, alpha: float = 0.8,
+                         candidate_pool: int = 200) -> List[Tuple[str, float]]:
+    """BM25 + VSM, linearly combined after per-query max-normalization.
+    alpha=1.0 is pure BM25, alpha=0.0 is pure VSM."""
+    _require_index()
+    return _INDEX._cpp.fusion_linear_score(query, k, k1, b, alpha, candidate_pool)
+
+
+def fusion_rrf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, lambda_vsm: float = 1.0, c: float = 60.0,
+                      candidate_pool: int = 200) -> List[Tuple[str, float]]:
+    """BM25 + VSM fused by Reciprocal Rank Fusion (rank-based, sidesteps
+    score-scale compatibility issues that fusion_linear_score has to
+    normalize around)."""
+    _require_index()
+    return _INDEX._cpp.fusion_rrf_score(query, k, k1, b, lambda_vsm, c, candidate_pool)
+
+
+def proximity_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, lambda_: float = 0.0,
+                     mode: str = "smooth") -> List[Tuple[str, float]]:
+    """BM25 with a query-term proximity bonus, using the positional
+    index (requires the index to have been built with
+    capture_positions=True and saved/loaded with_positions=True --
+    raises otherwise, see InvertedIndex.build_from_path)."""
+    _require_index()
+    return _INDEX._cpp.proximity_score(query, k, k1, b, lambda_, mode)
+
+
+def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 10,
+              expansion_terms: int = 10, expansion_weight: float = 0.5) -> List[Tuple[str, float]]:
+    """Pseudo-relevance feedback / query expansion (Rocchio-style):
+    re-scores using the original query terms plus expansion terms drawn
+    from the top `feedback_docs` initial results, at `expansion_weight`.
+    See scripts/error_analysis.py for why (vocabulary mismatch) and
+    scripts/tune_prf.py / runs/prf_ablation.json for the nested-CV
+    evidence this is a real, not noise-level, improvement -- currently
+    the only experimental scorer that cleared that bar (see
+    submission/retrieve.py)."""
+    _require_index()
+    return _INDEX._cpp.prf_score(query, k, k1, b, feedback_docs, expansion_terms, expansion_weight)
 
 
 def score(query: str, k: int) -> List[Tuple[str, float]]:
-    """Return up to k (doc_id, score) pairs for `query`, ranked by your
-    own combined/custom scoring function, highest score first."""
-    raise NotImplementedError
+    """Return up to k (doc_id, score) pairs for `query`, ranked by
+    whichever scorer above scripts/tune_bm25.py's ablation determined is
+    actually worth shipping -- see submission/retrieve.py for the wiring
+    and the tuned parameters."""
+    raise NotImplementedError(
+        "Not wired to a single default -- call one of the specific "
+        "functions above (coverage_score, bm25plus_score, bm25l_score, "
+        "fusion_linear_score, fusion_rrf_score) directly, or see "
+        "submission/retrieve.py for whichever one is currently shipped."
+    )

@@ -2,118 +2,110 @@
 submission/retrieve.py — THE REQUIRED COMPETITION ENTRYPOINT.
 
 The grading harness only ever imports and calls the three functions below.
-Their names and signatures are fixed by the assignment (Section 5 of the
-assignment spec, "Submission Interface & Conformance Checking") — do not
-rename them, change their signatures, or move them out of this file.
+Their names and signatures are fixed by the assignment (Section 5,
+"Submission Interface & Conformance Checking") — do not rename them,
+change their signatures, or move them out of this file.
+
+Architecture: all real indexing/scoring work happens in the C++ core
+under submission/cpp/ (analyzer, inverted index, persistence, Boolean/
+VSM/BM25), reached through the compiled submission._core extension built
+by setup.py (see docs/SUBMISSION_INTERFACE.md, "Compiled extensions", and
+IR_A1_PLAN_README.md for why). This file and the other submission/*.py
+modules are thin Python adapters: build_index() hands the parsed corpus
+to InvertedIndex.build()+save(); load_index() reconstructs it and wires
+bm25.py/boolean_vsm.py's module-level state; retrieve() calls the wired
+scorer.
 
     build_index(corpus_path: str, index_dir: str) -> None
-        Called once, in its own process, with the path to a corpus.jsonl
-        file (see data/README.md) and a directory to write your index
-        into. Build whatever index and statistics you need, and WRITE
-        THEM TO index_dir. The harness runs build_index() and
-        load_index()/retrieve() in two SEPARATE processes on purpose (see
-        harness/run_harness.py's module docstring) — nothing you only
-        hold in memory here survives into load_index(). This call is
-        timed as your "index build time" efficiency metric. The harness
-        also measures the on-disk byte size of index_dir once this
-        returns — that's your "index size" score (assignment Section 7),
-        so write only what retrieve() actually needs, and consider
-        compressing it.
-
+        Runs once, in its own process, before load_index() ever runs.
     load_index(index_dir: str) -> None
-        Called once, in a fresh process, before any retrieve() calls.
-        Reconstruct everything retrieve() needs by reading index_dir —
-        and only index_dir; there is no leftover state from
-        build_index() to fall back on. Timed as your "index load time".
-
+        Runs once, in a fresh process, before any retrieve() calls.
     retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]
-        Called once per query, only after load_index() has run in the
-        same process. Return up to k (doc_id, score) pairs, sorted by
-        score descending (highest score = most relevant). This is exactly
-        the ranking the harness scores with nDCG@10 / MAP@10. doc_id values
-        must be ones that appeared in the corpus passed to build_index().
-
-This file ships with a trivial, fully-working baseline — return the first
-k documents in the order build_index() saw them, ignoring the query
-entirely — wired up below. It actually persists to disk and reloads
-correctly, so it exercises the full build -> disk -> fresh process -> load
--> query path end-to-end from your very first commit. Its scores will be
-close to zero; replace the logic, but keep the same
-persist-in-build / reconstruct-in-load shape.
+        Runs once per query, after load_index() in the same process.
 """
-import json
 import os
 from typing import List, Optional, Tuple
 
-from submission.corpus_utils import load_corpus
+from submission import bm25, boolean_vsm, custom_scorer
+from submission.indexer import InvertedIndex
 
-# TODO(you): once implemented, import and use your real scorers, e.g.:
-# from submission import bm25, boolean_vsm, custom_scorer
-# from submission.indexer import InvertedIndex
+# Analyzer + BM25 config, chosen by scripts/tune_bm25.py's nested 5-fold
+# cross-validation over the released dev topics (data/full/), not a
+# single dev-set grid search -- see the script's module docstring and the
+# run this was selected from (runs/tuning_results.json) for the full
+# methodology and results. All 5 outer CV folds independently selected
+# this same analyzer config and b, with k1 clustered at 2.0-2.4; a wider
+# k1 sweep (up to 10.0) confirmed nDCG@10 peaks smoothly at k1=2.4 rather
+# than being cut off at a grid edge. Full-dev-set nDCG@10 with this
+# config alone (no PRF yet): 0.6685 (vs. 0.5607 for the untuned
+# k1=1.2/b=0.75, no-stopword, no-stem starting point).
+_ANALYZER_REMOVE_STOPWORDS = True
+_ANALYZER_STEM = True
+_BM25_K1 = 2.4
+_BM25_B = 0.6
 
-# ---------------------------------------------------------------------------
-# Module-level state. load_index() populates this; retrieve() reads it.
-# build_index() runs in a SEPARATE process and cannot rely on this state
-# surviving into load_index()/retrieve() — anything needed at query time
-# must be written to index_dir in build_index() and read back in
-# load_index().
-# ---------------------------------------------------------------------------
-_DOC_ORDER: Optional[List[str]] = None  # [doc_id, ...] in the order build_index() saw them
+# Pseudo-relevance feedback (submission/cpp/custom_scorer.cpp's
+# prf_score), chosen by scripts/tune_prf.py's nested 5-fold CV (same
+# fold split as the BM25 tuning above) over the tuned-BM25 base -- see
+# NEXT_RETRIEVAL_OPTIMIZATIONS.md idea 9 and scripts/error_analysis.py
+# for why: the worst dev topics showed genuine, recurring vocabulary
+# mismatch (e.g. "COVID-19"/"SARS-CoV-2"/"coronavirus" tokenizing to
+# disjoint terms), which is exactly the failure mode PRF targets. Unlike
+# every other idea tried (query-term coverage, BM25+VSM fusion, BM25+/L,
+# positional proximity -- all rejected, see runs/*_ablation.json), this
+# one clears a real significance bar: all 5 outer CV folds show a
+# POSITIVE paired delta over the plain-BM25 baseline on the SAME
+# held-out topics (range +0.030 to +0.101, mean +0.063, std 0.028 --
+# a paired t-stat of ~5 on 4 df), not just a better full-dev-set number.
+# Full-dev-set nDCG@10 with PRF on top of the tuned BM25 base: 0.7314
+# (+0.0629 / +9.4% over the 0.6685 base). Query latency ~6ms (vs ~1ms for
+# plain BM25) -- still far from a bottleneck. See runs/prf_ablation.json.
+_PRF_FEEDBACK_DOCS = 60
+_PRF_EXPANSION_TERMS = 20
+_PRF_EXPANSION_WEIGHT = 0.25
 
-_DOC_ORDER_FILENAME = "doc_order.json"  # TODO(you): replace with your real index files
+_INDEX: Optional[InvertedIndex] = None
 
 
 def build_index(corpus_path: str, index_dir: str) -> None:
-    """Load the corpus, build whatever index structures you need, and
-    write everything retrieve() will need into `index_dir`.
-
-    Runs once, in its own process, before load_index() ever runs. Heavy
-    one-time work — tokenising the whole corpus, building postings lists,
-    computing collection statistics — belongs here, not in retrieve(), so
-    it doesn't get charged against your per-query latency. Whatever you
-    don't write to `index_dir` here does not exist as far as load_index()
-    is concerned.
+    """Build the C++ inverted index and persist it to `index_dir`. Runs
+    once, in its own process, before load_index() ever runs — nothing
+    held only in memory here survives into load_index(). The corpus
+    itself is streamed directly from disk in C++ (InvertedIndex.
+    build_from_path) rather than parsed into Python objects first and
+    then copied across the pybind11 boundary — at the scale of the real
+    assignment corpus (500K+ documents), that would double memory for no
+    benefit.
     """
-    corpus = load_corpus(corpus_path)
-
-    # TODO(you): build your real inverted index / term statistics here, e.g.:
-    #
-    #   from submission.indexer import InvertedIndex
-    #   index = InvertedIndex()
-    #   index.build(corpus)
-    #   index.save(index_dir)          # <- persist it (see indexer.py)
-    #
-    # The trivial baseline below only persists doc_id order, which is all
-    # `_baseline_retrieve` needs.
     os.makedirs(index_dir, exist_ok=True)
-    doc_order = [doc_id for doc_id, _text in corpus]
-    with open(os.path.join(index_dir, _DOC_ORDER_FILENAME), "w", encoding="utf-8") as f:
-        json.dump(doc_order, f)
+
+    index = InvertedIndex()
+    index.build_from_path(corpus_path, remove_stopwords=_ANALYZER_REMOVE_STOPWORDS, stem=_ANALYZER_STEM)
+    index.save(index_dir)
 
 
 def load_index(index_dir: str) -> None:
-    """Reconstruct everything retrieve() needs, reading only from
-    `index_dir`. Runs once, in a fresh process, before any retrieve()
-    calls — there is no leftover state from build_index() to rely on.
-    """
-    global _DOC_ORDER
-
-    # TODO(you): load your real index here, e.g.:
-    #
-    #   from submission.indexer import InvertedIndex
-    #   index = InvertedIndex.load(index_dir)
-    #   bm25.build(index)
-    #   boolean_vsm.build(index)
-    #
-    # and store it in a module-level variable so retrieve() can use it.
-    path = os.path.join(index_dir, _DOC_ORDER_FILENAME)
-    with open(path, encoding="utf-8") as f:
-        _DOC_ORDER = json.load(f)
+    """Reconstruct the index purely from `index_dir` (fresh process, no
+    memory of build_index()) and wire it into the bm25/boolean_vsm/
+    custom_scorer adapters that retrieve() uses."""
+    global _INDEX
+    _INDEX = InvertedIndex.load(index_dir)
+    bm25.build(_INDEX)
+    boolean_vsm.build(_INDEX)
+    custom_scorer.build(_INDEX)
+    # prf_score()'s forward index (doc -> terms, needed to inspect
+    # feedback documents) is normally built lazily on first use; force it
+    # here instead, since retrieve() always calls prf_score() now, so the
+    # one-time O(total postings) cost is paid during load_index() (not
+    # timed against the leaderboard) rather than landing on whichever
+    # query happens to run first (which IS timed, as part of mean/max
+    # query latency).
+    _INDEX._cpp.ensure_forward_index()
 
 
 def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     """Return up to k (doc_id, score) pairs for `query`, best first."""
-    if _DOC_ORDER is None:
+    if _INDEX is None:
         raise RuntimeError(
             "retrieve() called before load_index(); the harness always "
             "calls build_index(corpus_path, index_dir) and then "
@@ -121,20 +113,8 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
             "processes — before any retrieve() calls. If you're testing "
             "manually, do the same."
         )
-
-    # TODO(you): replace this with a real scorer, e.g.:
-    #   return bm25.score(query, k, k1=1.2, b=0.75)
-    return _baseline_retrieve(query, k)
-
-
-# ---------------------------------------------------------------------------
-# Trivial reference baseline — DO NOT submit this as your final entry.
-# Ignores the query and returns the first k documents in the order
-# build_index() persisted them, with a dummy descending score. Enough to
-# exercise the full harness, including real disk persistence across a
-# fresh process; metrics against it will legitimately be close to zero.
-# ---------------------------------------------------------------------------
-def _baseline_retrieve(query: str, k: int) -> List[Tuple[str, float]]:
-    assert _DOC_ORDER is not None
-    top = _DOC_ORDER[:k]
-    return [(doc_id, float(len(top) - i)) for i, doc_id in enumerate(top)]
+    return custom_scorer.prf_score(
+        query, k, k1=_BM25_K1, b=_BM25_B,
+        feedback_docs=_PRF_FEEDBACK_DOCS, expansion_terms=_PRF_EXPANSION_TERMS,
+        expansion_weight=_PRF_EXPANSION_WEIGHT,
+    )

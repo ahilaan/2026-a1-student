@@ -1,0 +1,506 @@
+#include "custom_scorer.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <unordered_map>
+
+#include "bm25.h"
+#include "vsm.h"
+
+namespace sparseidx {
+namespace {
+
+// NEXT_RETRIEVAL_OPTIMIZATIONS.md idea 12: a size-k min-heap alternative
+// to top_k_from_scored's std::partial_sort below was implemented and
+// benchmarked (submission._core.Index.benchmark_topk_selection, since
+// removed) on the real shipped PRF workload -- both are O(n log k)
+// asymptotically, but std::partial_sort measured ~1.9x FASTER
+// (candidate sets here average ~83K touched docs per query; 60us/call
+// vs 114us/call for the heap, k=10). Confirmed this wasn't just an
+// unfair function-pointer-vs-lambda inlining difference by fixing that
+// and re-measuring (no change). std::priority_queue's push()+pop() pair
+// on every replacement, plus its wrapper bookkeeping, has more overhead
+// than libstdc++'s specifically-tuned partial_sort even at matching
+// complexity -- exactly the "don't assume the theoretically nicer
+// option wins" case. Kept std::partial_sort; the heap implementation
+// was removed rather than left unused in the shipped code.
+bool score_rank_before(const std::pair<uint32_t, double>& a, const std::pair<uint32_t, double>& b) {
+    if (a.second != b.second) return a.second > b.second;
+    return a.first < b.first;
+}
+
+std::vector<std::pair<std::string, double>> top_k_from_scored(std::vector<std::pair<uint32_t, double>>& scored,
+                                                                const InvertedIndex& index, int k) {
+    int kk = std::min<int>(k, static_cast<int>(scored.size()));
+    std::partial_sort(scored.begin(), scored.begin() + kk, scored.end(), score_rank_before);
+    scored.resize(kk);
+    std::vector<std::pair<std::string, double>> out;
+    out.reserve(scored.size());
+    for (auto& ds : scored) out.emplace_back(index.external_id(ds.first), ds.second);
+    return out;
+}
+
+} // namespace
+
+std::vector<std::pair<std::string, double>> coverage_score(const InvertedIndex& index, const std::string& query,
+                                                             int k, double k1, double b, double lambda,
+                                                             bool multiplicative) {
+    std::vector<std::string> tokens = index.analyze(query);
+    if (tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> qtf;
+    for (auto& t : tokens) ++qtf[t];
+    const double num_distinct_terms = static_cast<double>(qtf.size());
+
+    const uint32_t N = index.num_docs();
+    const double avgdl = index.avgdl();
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t>& match_count = index.match_count_scratch();
+    std::vector<uint32_t> touched;
+
+    for (auto& kv : qtf) {
+        const std::string& term = kv.first;
+        uint32_t query_tf = kv.second;
+        uint32_t df = index.document_frequency(term);
+        if (df == 0) continue;
+        double idf = std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
+
+        uint32_t count = 0;
+        const Posting* postings = index.postings_for(term, count);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t doc = postings[i].doc;
+            uint32_t tf = postings[i].tf;
+            double dl = static_cast<double>(index.doc_length(doc));
+            double denom = tf + k1 * (1.0 - b + b * (dl / avgdl));
+            double contribution = idf * (tf * (k1 + 1.0)) / denom;
+            if (!flags[doc]) {
+                flags[doc] = 1;
+                touched.push_back(doc);
+            }
+            scratch[doc] += query_tf * contribution;
+            // Each term's postings hold at most one entry per doc (built
+            // from a per-document term-frequency map), so this fires
+            // exactly once per (distinct query term, doc) pair actually
+            // matched -- no double-counting risk.
+            match_count[doc] += 1;
+        }
+    }
+
+    double max_bm25 = 0.0;
+    for (uint32_t doc : touched) max_bm25 = std::max(max_bm25, scratch[doc]);
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(touched.size());
+    for (uint32_t doc : touched) {
+        double base = scratch[doc];
+        double coverage = num_distinct_terms > 0 ? static_cast<double>(match_count[doc]) / num_distinct_terms : 0.0;
+        double final_score = multiplicative ? base * (1.0 + lambda * coverage)
+                                             : base + lambda * max_bm25 * coverage;
+        scored.emplace_back(doc, final_score);
+    }
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+        match_count[doc] = 0;
+    }
+
+    return top_k_from_scored(scored, index, k);
+}
+
+std::vector<std::pair<std::string, double>> bm25plus_score(const InvertedIndex& index, const std::string& query,
+                                                             int k, double k1, double b, double delta) {
+    std::vector<std::string> tokens = index.analyze(query);
+    if (tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> qtf;
+    for (auto& t : tokens) ++qtf[t];
+
+    const uint32_t N = index.num_docs();
+    const double avgdl = index.avgdl();
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t> touched;
+
+    for (auto& kv : qtf) {
+        const std::string& term = kv.first;
+        uint32_t query_tf = kv.second;
+        uint32_t df = index.document_frequency(term);
+        if (df == 0) continue;
+        double idf = std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
+
+        uint32_t count = 0;
+        const Posting* postings = index.postings_for(term, count);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t doc = postings[i].doc;
+            uint32_t tf = postings[i].tf;
+            double dl = static_cast<double>(index.doc_length(doc));
+            double denom = k1 * (1.0 - b + b * (dl / avgdl)) + tf;
+            double contribution = idf * ((tf * (k1 + 1.0)) / denom + delta);
+            if (!flags[doc]) {
+                flags[doc] = 1;
+                touched.push_back(doc);
+            }
+            scratch[doc] += query_tf * contribution;
+        }
+    }
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(touched.size());
+    for (uint32_t doc : touched) scored.emplace_back(doc, scratch[doc]);
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+
+    return top_k_from_scored(scored, index, k);
+}
+
+std::vector<std::pair<std::string, double>> bm25l_score(const InvertedIndex& index, const std::string& query, int k,
+                                                          double k1, double b, double delta) {
+    std::vector<std::string> tokens = index.analyze(query);
+    if (tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> qtf;
+    for (auto& t : tokens) ++qtf[t];
+
+    const uint32_t N = index.num_docs();
+    const double avgdl = index.avgdl();
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t> touched;
+
+    for (auto& kv : qtf) {
+        const std::string& term = kv.first;
+        uint32_t query_tf = kv.second;
+        uint32_t df = index.document_frequency(term);
+        if (df == 0) continue;
+        double idf = std::log((static_cast<double>(N) + 1.0) / static_cast<double>(df));  // BM25L's non-negative IDF
+
+        uint32_t count = 0;
+        const Posting* postings = index.postings_for(term, count);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t doc = postings[i].doc;
+            uint32_t tf = postings[i].tf;
+            double dl = static_cast<double>(index.doc_length(doc));
+            double tf_norm = tf / (1.0 - b + b * (dl / avgdl));
+            double contribution = idf * ((k1 + 1.0) * (tf_norm + delta)) / (k1 + tf_norm + delta);
+            if (!flags[doc]) {
+                flags[doc] = 1;
+                touched.push_back(doc);
+            }
+            scratch[doc] += query_tf * contribution;
+        }
+    }
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(touched.size());
+    for (uint32_t doc : touched) scored.emplace_back(doc, scratch[doc]);
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+
+    return top_k_from_scored(scored, index, k);
+}
+
+std::vector<std::pair<std::string, double>> fusion_linear_score(const InvertedIndex& index, const std::string& query,
+                                                                  int k, double k1, double b, double alpha,
+                                                                  int candidate_pool) {
+    auto bm25_results = bm25_score(index, query, candidate_pool, k1, b);
+    auto vsm_results = vsm_score(index, query, candidate_pool);
+    if (bm25_results.empty() && vsm_results.empty()) return {};
+
+    double max_bm25 = bm25_results.empty() ? 0.0 : bm25_results.front().second;
+    double max_vsm = vsm_results.empty() ? 0.0 : vsm_results.front().second;
+
+    std::unordered_map<std::string, double> combined;
+    if (max_bm25 > 0.0) {
+        for (auto& ds : bm25_results) combined[ds.first] += alpha * (ds.second / max_bm25);
+    }
+    if (max_vsm > 0.0) {
+        for (auto& ds : vsm_results) combined[ds.first] += (1.0 - alpha) * (ds.second / max_vsm);
+    }
+
+    std::vector<std::pair<std::string, double>> scored(combined.begin(), combined.end());
+    int kk = std::min<int>(k, static_cast<int>(scored.size()));
+    std::partial_sort(scored.begin(), scored.begin() + kk, scored.end(),
+                       [](const auto& a, const auto& b) {
+                           if (a.second != b.second) return a.second > b.second;
+                           return a.first < b.first;
+                       });
+    scored.resize(kk);
+    return scored;
+}
+
+std::vector<std::pair<std::string, double>> fusion_rrf_score(const InvertedIndex& index, const std::string& query,
+                                                               int k, double k1, double b, double lambda_vsm,
+                                                               double c, int candidate_pool) {
+    auto bm25_results = bm25_score(index, query, candidate_pool, k1, b);
+    auto vsm_results = vsm_score(index, query, candidate_pool);
+    if (bm25_results.empty() && vsm_results.empty()) return {};
+
+    std::unordered_map<std::string, double> combined;
+    for (size_t i = 0; i < bm25_results.size(); ++i) {
+        combined[bm25_results[i].first] += 1.0 / (c + static_cast<double>(i + 1));
+    }
+    for (size_t i = 0; i < vsm_results.size(); ++i) {
+        combined[vsm_results[i].first] += lambda_vsm / (c + static_cast<double>(i + 1));
+    }
+
+    std::vector<std::pair<std::string, double>> scored(combined.begin(), combined.end());
+    int kk = std::min<int>(k, static_cast<int>(scored.size()));
+    std::partial_sort(scored.begin(), scored.begin() + kk, scored.end(),
+                       [](const auto& a, const auto& b) {
+                           if (a.second != b.second) return a.second > b.second;
+                           return a.first < b.first;
+                       });
+    scored.resize(kk);
+    return scored;
+}
+
+namespace {
+
+uint32_t min_pair_distance(const uint32_t* a, uint32_t na, const uint32_t* b, uint32_t nb) {
+    uint32_t best = std::numeric_limits<uint32_t>::max();
+    uint32_t i = 0, j = 0;
+    while (i < na && j < nb) {
+        uint32_t diff = a[i] > b[j] ? a[i] - b[j] : b[j] - a[i];
+        if (diff < best) best = diff;
+        if (a[i] < b[j]) ++i; else ++j;
+    }
+    return best;
+}
+
+double discrete_bonus(uint32_t span) {
+    if (span == 1) return 1.0;
+    if (span <= 3) return 0.5;
+    if (span <= 8) return 0.2;
+    return 0.0;
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, double>> proximity_score(const InvertedIndex& index, const std::string& query,
+                                                              int k, double k1, double b, double lambda,
+                                                              const std::string& mode) {
+    if (!index.has_positions())
+        throw std::runtime_error("proximity_score: index has no positional data (build with "
+                                  "capture_positions=true and save/load with_positions=true)");
+
+    std::vector<std::string> tokens = index.analyze(query);
+    if (tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> qtf;
+    for (auto& t : tokens) ++qtf[t];
+    std::vector<std::string> distinct_terms;
+    distinct_terms.reserve(qtf.size());
+    for (auto& kv : qtf) distinct_terms.push_back(kv.first);
+    const size_t num_terms = distinct_terms.size();
+
+    const uint32_t N = index.num_docs();
+    const double avgdl = index.avgdl();
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t> touched;
+
+    // term index -> {doc -> (positions ptr, count)}, gathered while
+    // computing BM25 so the postings are only walked once.
+    std::vector<std::unordered_map<uint32_t, std::pair<const uint32_t*, uint32_t>>> term_doc_positions(num_terms);
+
+    for (size_t ti = 0; ti < num_terms; ++ti) {
+        const std::string& term = distinct_terms[ti];
+        uint32_t query_tf = qtf[term];
+        uint32_t df = index.document_frequency(term);
+        if (df == 0) continue;
+        double idf = std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
+
+        uint32_t count = 0;
+        const Posting* postings = index.postings_for(term, count);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t doc = postings[i].doc;
+            uint32_t tf = postings[i].tf;
+            double dl = static_cast<double>(index.doc_length(doc));
+            double denom = tf + k1 * (1.0 - b + b * (dl / avgdl));
+            double contribution = idf * (tf * (k1 + 1.0)) / denom;
+            if (!flags[doc]) {
+                flags[doc] = 1;
+                touched.push_back(doc);
+            }
+            scratch[doc] += query_tf * contribution;
+
+            term_doc_positions[ti][doc] = {index.positions_at(postings, i), tf};
+        }
+    }
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(touched.size());
+    for (uint32_t doc : touched) {
+        uint32_t best_span = std::numeric_limits<uint32_t>::max();
+        for (size_t a = 0; a < num_terms; ++a) {
+            auto ita = term_doc_positions[a].find(doc);
+            if (ita == term_doc_positions[a].end()) continue;
+            for (size_t bi = a + 1; bi < num_terms; ++bi) {
+                auto itb = term_doc_positions[bi].find(doc);
+                if (itb == term_doc_positions[bi].end()) continue;
+                uint32_t d = min_pair_distance(ita->second.first, ita->second.second, itb->second.first, itb->second.second);
+                if (d < best_span) best_span = d;
+            }
+        }
+        double prox = 0.0;
+        if (best_span != std::numeric_limits<uint32_t>::max()) {
+            prox = (mode == "discrete") ? discrete_bonus(best_span) : 1.0 / (1.0 + static_cast<double>(best_span));
+        }
+        scored.emplace_back(doc, scratch[doc] + lambda * prox);
+    }
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+
+    return top_k_from_scored(scored, index, k);
+}
+
+namespace {
+
+// Runs one BM25 accumulation pass, adding `weight * contribution` (not
+// just `query_tf * contribution`) for each term in `term_weights`
+// (term -> weight) into `scratch`/`touched`/`flags`. Shared by both
+// passes of prf_score() below (original-query terms at weight=query_tf,
+// expansion terms at weight=expansion_weight) so the two passes can't
+// drift apart.
+void accumulate_bm25(const InvertedIndex& index, const std::unordered_map<std::string, double>& term_weights,
+                      double k1, double b, std::vector<double>& scratch, std::vector<uint8_t>& flags,
+                      std::vector<uint32_t>& touched) {
+    const uint32_t N = index.num_docs();
+    const double avgdl = index.avgdl();
+    for (auto& kv : term_weights) {
+        const std::string& term = kv.first;
+        double weight = kv.second;
+        uint32_t df = index.document_frequency(term);
+        if (df == 0) continue;
+        double idf = std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
+
+        uint32_t count = 0;
+        const Posting* postings = index.postings_for(term, count);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t doc = postings[i].doc;
+            uint32_t tf = postings[i].tf;
+            double dl = static_cast<double>(index.doc_length(doc));
+            double denom = tf + k1 * (1.0 - b + b * (dl / avgdl));
+            double contribution = idf * (tf * (k1 + 1.0)) / denom;
+            if (!flags[doc]) {
+                flags[doc] = 1;
+                touched.push_back(doc);
+            }
+            scratch[doc] += weight * contribution;
+        }
+    }
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int expansion_terms,
+                                                        double expansion_weight) {
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+    std::unordered_map<std::string, double> orig_weights;
+    for (auto& kv : orig_qtf) orig_weights[kv.first] = static_cast<double>(kv.second);
+
+    const uint32_t N = index.num_docs();
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t> touched;
+
+    // ---- Phase 1: initial retrieval, internal ids (avoids an
+    // ---- external<->internal round trip before phase 2 needs them). ----
+    accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched);
+
+    std::vector<std::pair<uint32_t, double>> initial;
+    initial.reserve(touched.size());
+    for (uint32_t doc : touched) initial.emplace_back(doc, scratch[doc]);
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+    touched.clear();
+
+    int fb_k = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
+    if (fb_k == 0) return {};
+    std::partial_sort(initial.begin(), initial.begin() + fb_k, initial.end(),
+                       [](const auto& a, const auto& b) {
+                           if (a.second != b.second) return a.second > b.second;
+                           return a.first < b.first;
+                       });
+
+    // ---- Phase 2: candidate expansion terms from the feedback set. ----
+    // Distinct-feedback-doc count, not summed raw term frequency: a term
+    // needs to recur ACROSS the feedback set to score well, so one
+    // document repeating a term many times can't alone manufacture a
+    // strong candidate (concretely: this corpus has near-duplicate
+    // documents, which was otherwise letting one paper's incidental
+    // details -- e.g. a country name mentioned in its title -- look like
+    // a topically important expansion term).
+    index.ensure_forward_index();
+    std::unordered_map<uint32_t, uint32_t> feedback_doc_count;  // term_id -> # feedback docs containing it
+    for (int i = 0; i < fb_k; ++i) {
+        for (auto& term_tf : index.forward_terms(initial[i].first)) {
+            feedback_doc_count[term_tf.first] += 1;
+        }
+    }
+
+    // A term needs to recur across roughly a third of the feedback set to
+    // even be considered -- without this, an extremely rare corpus-wide
+    // term (very high IDF) can dominate purely by coincidentally
+    // appearing in 2 of the feedback docs, which is weak evidence, not
+    // strong: e.g. "treemap"/"voronoi" (corpus df=2-4, idf>11, one
+    // feedback document happens to use those visualization terms) scored
+    // higher than "wuhan"/"pandem" (idf~2-4 but present in half the
+    // feedback set) before this threshold was added.
+    uint32_t min_doc_support = std::max(2u, static_cast<uint32_t>(std::ceil(0.3 * fb_k)));
+
+    std::vector<std::pair<uint32_t, double>> candidates;  // term_id, informativeness
+    candidates.reserve(feedback_doc_count.size());
+    for (auto& kv : feedback_doc_count) {
+        if (kv.second < min_doc_support) continue;
+        const std::string& term_str = index.term_for_id(kv.first);
+        if (orig_qtf.count(term_str)) continue;  // don't "expand" with a term already in the query
+        bool all_digits = !term_str.empty() &&
+                           std::all_of(term_str.begin(), term_str.end(), [](char c) { return c >= '0' && c <= '9'; });
+        if (all_digits) continue;  // numeric tokens are essentially never meaningful expansion evidence
+        uint32_t df = index.document_frequency(term_str);
+        if (df == 0) continue;
+        double idf = std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
+        if (idf <= 0.0) continue;  // near-universal term, no discriminative value
+        candidates.emplace_back(kv.first, static_cast<double>(kv.second) * idf);
+    }
+    int m = std::min<int>(expansion_terms, static_cast<int>(candidates.size()));
+    std::partial_sort(candidates.begin(), candidates.begin() + m, candidates.end(),
+                       [](const auto& a, const auto& b) { return a.second > b.second; });
+    candidates.resize(m);
+
+    // ---- Phase 3: re-score with original + expansion terms. ----
+    std::unordered_map<std::string, double> final_weights = orig_weights;
+    for (auto& term_id_score : candidates) {
+        final_weights[index.term_for_id(term_id_score.first)] = expansion_weight;
+    }
+    accumulate_bm25(index, final_weights, k1, b, scratch, flags, touched);
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(touched.size());
+    for (uint32_t doc : touched) scored.emplace_back(doc, scratch[doc]);
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+
+    return top_k_from_scored(scored, index, k);
+}
+
+} // namespace sparseidx

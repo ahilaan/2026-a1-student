@@ -1,100 +1,81 @@
 """
-submission/indexer.py — build your inverted index here.
+submission/indexer.py — thin Python adapter over the compiled C++ index
+(submission/_core.Index, built from submission/cpp/index.{h,cpp}).
 
-This is one of the required components (assignment Section 4.1): you must
-build the inverted index yourself, without an existing search/indexing
-library (Lucene, Elasticsearch, Pyserini, Whoosh, etc.).
-
-A `tokenize()` helper is provided below purely so that tokenization is
-consistent across your Boolean/VSM and BM25 scorers —
-feel free to replace it (e.g. add stemming or stopword removal), just make
-sure every scorer that reads this index was built with the same tokenizer.
-
-Everything else — the postings representation, what per-document and
-collection statistics you track, whether you add positions for
-proximity/phrase features — is your design decision. `InvertedIndex`
-below sketches a minimal, obviously-sufficient shape; you do not have to
-use it, but if you do, filling in `build()` and `document_frequency()` is
-enough to support Boolean/VSM and BM25.
-
-Persistence (assignment Section 4.1 / Section 7 "index size" scoring):
-`build_index()` in retrieve.py runs in one process and `load_index()` runs
-in a separate, later one — so whatever this index needs at query time must
-round-trip through `save()`/`load()` below, not just live as Python
-attributes. The on-disk byte size of what `save()` writes is graded
-directly (smaller, relative to the class median, scores better), so a
-compact postings encoding is worth more here than in most course
-assignments — see the `save()` docstring for concrete starting points.
+The required component from assignment Section 4.1 — the inverted index
+itself, its persistence, and document_frequency() — is implemented from
+scratch in C++, not here. This file exists so the rest of the Python
+codebase (retrieve.py, boolean_vsm.py, bm25.py) has a stable, documented
+Python-side handle to that index, and so a plain-Python tokenize() is
+available for quick inspection/tests without touching the compiled
+extension. See IR_A1_PLAN_README.md, Section 2.2-2.4, for the overall
+architecture and why the core moved to C++.
 """
 import re
-from typing import Dict, List, Tuple
+from typing import List, Tuple
+
+from submission import _core
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
 def tokenize(text: str) -> List[str]:
-    """Lowercase, alphanumeric-only tokenization."""
+    """Reference/debugging tokenizer: lowercase, alphanumeric-only. This
+    matches the default (no stopwords, no stemming) behaviour of the real
+    tokenizer used by the index, which lives in C++
+    (submission/cpp/analyzer.cpp) for performance and is the one that
+    actually determines what gets indexed — this Python copy is for quick
+    inspection/tests outside the compiled extension, not the query path.
+    """
     return _TOKEN_RE.findall(text.lower())
 
 
 class InvertedIndex:
-    """A minimal inverted index skeleton. Extend the data structures here
-    however your design needs (e.g. term positions for phrase/proximity
-    scoring, a more compact postings representation for the efficiency
-    bonus) — this is a starting point, not a fixed schema.
+    """Thin Python wrapper around submission._core.Index. build()/save()/
+    load()/document_frequency() all delegate straight to the compiled
+    C++ implementation; see submission/cpp/index.h for the real logic,
+    the on-disk format, and why raw document text is never persisted.
     """
 
-    def __init__(self):
-        self.postings: Dict[str, Dict[str, int]] = {}  # term -> {doc_id: term_freq}
-        self.doc_len: Dict[str, int] = {}  # doc_id -> number of tokens
-        self.doc_text: Dict[str, str] = {}  # doc_id -> raw text (handy for VSM/debugging)
-        self.N: int = 0  # number of documents
-        self.avg_doc_len: float = 0.0
+    def __init__(self, cpp_index: "_core.Index" = None):
+        self._cpp = cpp_index if cpp_index is not None else _core.Index()
 
-    def build(self, corpus: List[Tuple[str, str]]) -> None:
-        """corpus: list of (doc_id, text) pairs, e.g. from
-        submission.corpus_utils.load_corpus().
+    def build(self, corpus: List[Tuple[str, str]], remove_stopwords: bool = False, stem: bool = False,
+              capture_positions: bool = False) -> None:
+        """Build from an already-in-memory corpus (small tests/tooling).
+        For the real build_index() path, prefer build_from_path() below —
+        it streams the corpus.jsonl file directly in C++ instead of
+        materializing it as Python objects first. capture_positions=True
+        additionally records each term occurrence's position, needed for
+        custom_scorer.proximity_score() — off by default since it costs
+        extra build-time memory/work the default BM25 path doesn't need."""
+        doc_ids = [doc_id for doc_id, _text in corpus]
+        texts = [text for _doc_id, text in corpus]
+        self._cpp.build(doc_ids, texts, remove_stopwords, stem, capture_positions)
 
-        TODO(you): tokenize each document, populate self.postings,
-        self.doc_len, self.doc_text, self.N, and self.avg_doc_len.
-        """
-        raise NotImplementedError("Implement InvertedIndex.build() — see assignment Section 4.1.")
+    def build_from_path(self, corpus_path: str, remove_stopwords: bool = False, stem: bool = False,
+                         capture_positions: bool = False) -> None:
+        """Build directly from a corpus.jsonl file path — the corpus never
+        crosses into Python at all, avoiding a full materialize-then-copy
+        of potentially hundreds of thousands of documents just to hand
+        them to the C++ index builder. See build()'s docstring for
+        capture_positions."""
+        self._cpp.build_from_path(corpus_path, remove_stopwords, stem, capture_positions)
 
     def document_frequency(self, term: str) -> int:
-        """Number of documents containing `term` at least once.
+        return self._cpp.document_frequency(term)
 
-        TODO(you): implement using self.postings.
-        """
-        raise NotImplementedError("Implement InvertedIndex.document_frequency().")
+    def save(self, index_dir: str, with_positions: bool = False) -> None:
+        """with_positions=True additionally persists positions.bin /
+        position_offsets.bin (only meaningful if this index was built
+        with capture_positions=True) -- this is its own opt-in so the
+        index-size cost of positional data is directly A/B-measurable
+        against the same index without it."""
+        self._cpp.save(index_dir, with_positions)
 
-    def save(self, index_dir: str) -> None:
-        """Persist everything document_frequency() / your scorers need to
-        `index_dir`, so `load()` can reconstruct this object in a fresh
-        process with no memory of `build()` ever having run. Called from
-        retrieve.build_index().
-
-        The on-disk byte size of whatever you write here is graded
-        directly (assignment Section 7, "index size", relative to the
-        class median) — some starting points, roughly in order of effort:
-          - json/pickle-dump self.postings etc. directly (works, but
-            verbose: repeats every doc_id string per posting).
-          - drop self.doc_text if your scorers don't need raw text at
-            query time (BM25/VSM only need term-frequency and length
-            statistics, not the original documents).
-          - delta-encode each postings list's doc-ids (sorted ascending,
-            store gaps instead of absolute ids) and varint/byte-pack them,
-            instead of a naive JSON list of integers.
-
-        TODO(you): implement.
-        """
-        raise NotImplementedError("Implement InvertedIndex.save() — see assignment Section 4.1.")
+    def has_positions(self) -> bool:
+        return self._cpp.has_positions()
 
     @classmethod
     def load(cls, index_dir: str) -> "InvertedIndex":
-        """Reconstruct an InvertedIndex purely from what save() wrote to
-        `index_dir`. Called in a fresh process — do not rely on any state
-        other than what's actually on disk in `index_dir`.
-
-        TODO(you): implement, matching whatever format save() wrote.
-        """
-        raise NotImplementedError("Implement InvertedIndex.load() — see assignment Section 4.1.")
+        return cls(cpp_index=_core.Index.load(index_dir))

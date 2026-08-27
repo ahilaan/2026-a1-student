@@ -1,0 +1,184 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "analyzer.h"
+#include "common.h"
+
+namespace sparseidx {
+
+struct TermEntry {
+    uint32_t df;      // number of postings for this term (== postings count)
+    uint64_t offset;  // index (not byte offset) of the term's first Posting in postings_
+};
+
+// The from-scratch inverted index: postings (doc, tf), per-document
+// length, collection statistics (N, avgdl), and a hash dictionary
+// (term -> TermEntry) mapping each term to its postings slice. Boolean,
+// VSM, and BM25 scoring (boolean.h, vsm.h, bm25.h) all read this
+// structure through its public accessors only.
+//
+// On-disk format (index_dir/, version 2 — delta-encoded, varint-packed
+// postings; see NEXT_RETRIEVAL_OPTIMIZATIONS.md idea 10 for the
+// before/after index-size measurement. v1, fixed 8-bytes/posting with an
+// explicit per-term offset stored in terms.bin, is superseded -- the
+// magic string changed so an old index_dir is rejected with a clear
+// error rather than silently misread):
+//   meta.bin      magic(8) + N(u32) + vocab_size(u32) + total_tokens(u64)
+//                 + avgdl(f64) + remove_stopwords(u8) + stem(u8) + has_positions(u8)
+//   docids.bin    count(u32) + count * (len(u32) + bytes)   [internal id order]
+//   doclen.bin    N * len(u32)                              [internal id order]
+//   terms.bin     vocab_size * (term_len(u32) + term_bytes + df(u32)) --
+//                 no offset field: load() reconstructs each term's offset
+//                 into the in-memory postings_ array as the running count
+//                 of postings decoded so far, since terms.bin and
+//                 postings.bin are written/read in the same order, term
+//                 by term, in lockstep (see save()/load())
+//   postings.bin  per term (df postings, doc-id ascending): df *
+//                 (varint(doc_id_gap_from_previous) + varint(tf)) --
+//                 doc_id_gap for the first posting in a term is the gap
+//                 from 0, i.e. the absolute id. Decoded back into ordinary
+//                 fixed-width Posting entries at load time, so every
+//                 scorer (bm25.cpp, vsm.cpp, boolean.cpp,
+//                 custom_scorer.cpp) reads postings_for()'s uncompressed
+//                 result exactly as before -- compression is invisible
+//                 outside save()/load().
+//   positions.bin        [only if has_positions] flat u32 token positions,
+//                        one run of `tf` consecutive entries per posting,
+//                        in the same order as postings.bin
+//   position_offsets.bin [only if has_positions] one u64 per posting
+//                        (same count/order as postings.bin), each the
+//                        start offset of that posting's run in
+//                        positions.bin
+//
+// Raw document text is intentionally never persisted — BM25/VSM only
+// need term frequencies and length statistics at query time. Positions
+// are the one exception this index tracks beyond bag-of-words statistics
+// (custom_scorer.cpp's proximity scorer) -- capturing them at build time
+// is opt-in (build()/build_from_path()'s capture_positions) and
+// persisting them is a separate opt-in (save()'s with_positions), so the
+// default build_index() path pays nothing for a feature it isn't using,
+// and the index-size cost of turning it on is directly A/B-measurable.
+class InvertedIndex {
+public:
+    InvertedIndex() = default;
+
+    // Builds the index in memory from parallel doc_ids/texts vectors
+    // (Python does the JSONL parsing — see submission/corpus_utils.py —
+    // and hands over plain strings; this is the first place any real
+    // indexing work happens). Documents are processed in the given
+    // order, so every term's postings come out already sorted by
+    // internal doc id (assigned 0..N-1 in that same order).
+    void build(const std::vector<std::string>& doc_ids,
+               const std::vector<std::string>& texts,
+               bool remove_stopwords, bool stem, bool capture_positions = false);
+
+    // Streams corpus_path directly (one JSON object per line, {"doc_id":
+    // ..., "text": ...} — see data/README.md) and builds the index
+    // without ever materializing the whole corpus as Python objects or
+    // copying it across the Python/C++ boundary in one shot: Python only
+    // ever hands over the file path. Prefer this for the real
+    // build_index() entrypoint; build() above (parallel doc_ids/texts
+    // vectors) stays around for small in-process tests/tooling that
+    // already have a corpus in memory.
+    void build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
+                          bool capture_positions = false);
+
+    void save(const std::string& index_dir, bool with_positions = false) const;
+    static InvertedIndex load(const std::string& index_dir);
+
+    uint32_t document_frequency(const std::string& term) const;
+    // Returns a pointer to the start of `term`'s postings (already
+    // sorted by doc id) and writes its length to count_out; nullptr and
+    // 0 if the term is out-of-vocabulary.
+    const Posting* postings_for(const std::string& term, uint32_t& count_out) const;
+
+    bool has_positions() const { return has_positions_; }
+    // Given a pointer returned by postings_for() and the index of one
+    // posting within that slice, returns a pointer to that posting's
+    // token positions within its document (length == that posting's tf,
+    // ascending) -- or nullptr if positions were never captured/loaded.
+    // O(1): position_offsets_ is indexed in the same global posting
+    // order as postings_, recovered here via pointer arithmetic on
+    // `slice_start` rather than a second term lookup.
+    const uint32_t* positions_at(const Posting* slice_start, uint32_t local_index) const;
+
+    uint32_t num_docs() const { return N_; }
+    double avgdl() const { return avgdl_; }
+    uint32_t doc_length(uint32_t internal_id) const { return doc_len_[internal_id]; }
+    const std::string& external_id(uint32_t internal_id) const { return external_ids_[internal_id]; }
+    double doc_norm(uint32_t internal_id) const { return doc_norms_[internal_id]; }
+    std::vector<std::string> analyze(const std::string& text) const { return tokenize(text, cfg_); }
+
+    // Scratch buffers sized N and reused across queries (see
+    // vsm.cpp/bm25.cpp): a dense accumulator plus a same-sized "touched
+    // this query" flag array, so per-query cost is proportional to the
+    // postings actually visited, not to N. Mutable because scoring is
+    // logically read-only even though it uses shared scratch space.
+    std::vector<double>& score_scratch() const { return score_scratch_; }
+    std::vector<uint8_t>& touched_flags() const { return touched_flags_; }
+    // Third scratch buffer, same reuse pattern as the two above: counts
+    // how many distinct query terms have a posting for each doc, used by
+    // custom_scorer.cpp's query-term coverage bonus. Kept separate from
+    // score_scratch_ (which accumulates weighted contributions) since
+    // coverage counting is presence-only, independent of tf/idf weight.
+    std::vector<uint32_t>& match_count_scratch() const { return match_count_scratch_; }
+
+    // Lazily-built forward index (doc -> [(term_id, tf)]), built once on
+    // first use and cached for the lifetime of this object. Not persisted
+    // to disk and not built at load() -- it costs roughly one extra copy
+    // of the postings in RAM plus O(total postings) time, which the
+    // default BM25/VSM/Boolean query path has no use for, so only
+    // custom_scorer.cpp's prf_score() (pseudo-relevance feedback: it
+    // needs "what terms does this specific feedback document contain",
+    // which the term-indexed inverted structure can't answer without
+    // scanning the whole vocabulary) triggers it, via ensure_forward_index().
+    void ensure_forward_index() const;
+    const std::vector<std::pair<uint32_t, uint32_t>>& forward_terms(uint32_t internal_id) const {
+        return forward_index_[internal_id];
+    }
+    const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
+
+private:
+    void compute_doc_norms();
+    // Shared tail end of both build() and build_from_path(): given a
+    // fully-populated `building` map (term -> per-doc postings) and
+    // N_/doc_len_/external_ids_/total_tokens_ already set, flattens it
+    // into terms_/postings_ and sizes the query-time scratch buffers.
+    // Moves (and immediately erases) each term's postings out of
+    // `building` as it flattens, rather than keeping both the map and
+    // the flat array fully populated at once, to keep peak build-time
+    // memory closer to one copy of the postings rather than two.
+    // `building_positions`, if non-null, holds each term's positions
+    // flattened the same way (one contiguous run per doc, in the same
+    // order docs were appended to `building[term]`) and is flattened
+    // into positions_/position_offsets_ in lockstep with postings_.
+    void finalize_from_building(std::unordered_map<std::string, std::vector<Posting>>& building,
+                                 std::unordered_map<std::string, std::vector<uint32_t>>* building_positions);
+
+    AnalyzerConfig cfg_;
+    uint32_t N_ = 0;
+    double avgdl_ = 0.0;
+    uint64_t total_tokens_ = 0;
+    std::vector<std::string> external_ids_;
+    std::vector<uint32_t> doc_len_;
+    std::unordered_map<std::string, TermEntry> terms_;
+    std::vector<Posting> postings_;
+    std::vector<double> doc_norms_;  // VSM document vector norms, computed once at load()
+
+    bool has_positions_ = false;
+    std::vector<uint32_t> positions_;         // flat, total_tokens_ entries when present
+    std::vector<uint64_t> position_offsets_;  // parallel to postings_: start offset into positions_ per posting
+
+    mutable std::vector<double> score_scratch_;
+    mutable std::vector<uint8_t> touched_flags_;
+    mutable std::vector<uint32_t> match_count_scratch_;
+
+    mutable bool forward_built_ = false;
+    mutable std::vector<std::string> id_to_term_;
+    mutable std::vector<std::vector<std::pair<uint32_t, uint32_t>>> forward_index_;  // doc -> [(term_id, tf)]
+};
+
+} // namespace sparseidx

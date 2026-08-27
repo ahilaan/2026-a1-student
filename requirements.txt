@@ -9,6 +9,12 @@ pytest>=7.0
 # Using pybind11 instead of Cython is also fine — add it here yourself.
 Cython>=3.0
 
+# Build-time dependency for the compiled C++ core (submission/cpp/*) —
+# see setup.py and docs/SUBMISSION_INTERFACE.md, "Compiled extensions".
+# Only needed to build submission._core (via `python setup.py
+# build_ext --inplace`); not imported by the submission at runtime.
+pybind11>=2.11
+
 # Needed only for scripts/download_full_corpus.py (fetching the real
 # assignment corpus). Not required to run the toy set or the harness itself.
 ir_datasets>=0.5.5

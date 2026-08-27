@@ -8,3 +8,13 @@ data/full/
 *.aux
 *.out
 *.log
+
+# Compiled C++ extension (submission/_core) — built from submission/cpp/*
+# by `python setup.py build_ext --inplace` (Dockerfile does this during
+# `docker build`); the binary itself is platform-specific and must not be
+# committed.
+build/
+submission/_core*.so
+submission/_core*.pyd
+.venv-wsl/
+.venv/

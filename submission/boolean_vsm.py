@@ -3,57 +3,45 @@ submission/boolean_vsm.py — Boolean retrieval + vector-space ranking.
 
 Required component (assignment Section 4.1): "supports conjunctive/
 disjunctive Boolean queries and a cosine-similarity vector-space ranking
-with a TF-IDF weighting scheme of your choice."
+with a TF-IDF weighting scheme of your choice." Both are implemented from
+scratch in C++ (submission/cpp/boolean.{h,cpp}, submission/cpp/vsm.{h,cpp});
+this module is the thin adapter build()/boolean_search()/vsm_score() calls
+route through, matching the module-level-state shape the starter repo's
+original stub used (build() populates module state that the other two
+functions read).
 
-Two independent pieces to implement:
-
-1. Boolean retrieval: given a query, treat it as an AND (conjunctive) or
-   OR (disjunctive) combination of terms and return the matching document
-   set — no ranking, just set membership. Useful as a fast candidate
-   filter and as a sanity check ("does my index even find the right
-   documents for this query?").
-
-2. Vector-space ranking: represent the query and each candidate document
-   as TF-IDF weighted vectors and rank by cosine similarity. A standard
-   TF-IDF weight for term t in document d:
-
-       w(t, d) = tf(t, d) * log( N / df(t) )
-
-   (log base is your choice — just be consistent), and cosine similarity
-   between query vector q and document vector d:
-
-       sim(q, d) = (q . d) / (||q|| * ||d||)
-
-Both pieces should read from the same InvertedIndex you build in
-indexer.py.
+TF-IDF weighting used (see vsm.h for the formula): w(t,x) =
+(1 + log(tf(t,x))) * log(N / df(t)), applied identically to query and
+document, ranked by cosine similarity.
 """
 from typing import List, Tuple
 
 from submission.indexer import InvertedIndex
 
+_INDEX: InvertedIndex = None
+
 
 def build(index: InvertedIndex) -> None:
-    """Optional: precompute anything VSM-specific (e.g. document vector
-    norms) from the InvertedIndex built in indexer.py.
-
-    Call this from retrieve.load_index(), not retrieve.build_index() —
-    the harness runs those two in separate processes, so any cache this
-    creates only needs to exist in the process that also calls
-    retrieve(). If you want a precomputed cache to persist across the
-    build/load boundary too, write it out via InvertedIndex.save() instead
-    (it then counts toward your index-size score) and rebuild the cache
-    here from the loaded index."""
-    raise NotImplementedError
+    """Called from retrieve.load_index() with the just-loaded index. No
+    extra caching needed here — document norms are precomputed inside the
+    C++ Index itself at load time (see index.cpp's compute_doc_norms(),
+    called from InvertedIndex::load)."""
+    global _INDEX
+    _INDEX = index
 
 
 def boolean_search(query: str, mode: str = "and") -> List[str]:
     """Return the (unranked) list of doc_ids matching `query`, treating it
     as a conjunction (`mode="and"`) or disjunction (`mode="or"`) of its
     terms."""
-    raise NotImplementedError
+    if _INDEX is None:
+        raise RuntimeError("boolean_vsm.build(index) must be called before boolean_search().")
+    return _INDEX._cpp.boolean_search(query, mode)
 
 
 def vsm_score(query: str, k: int) -> List[Tuple[str, float]]:
     """Return up to k (doc_id, score) pairs for `query`, ranked by
     TF-IDF cosine similarity, highest score first."""
-    raise NotImplementedError
+    if _INDEX is None:
+        raise RuntimeError("boolean_vsm.build(index) must be called before vsm_score().")
+    return _INDEX._cpp.vsm_score(query, k)
