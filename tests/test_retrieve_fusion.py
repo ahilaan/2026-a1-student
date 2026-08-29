@@ -67,6 +67,34 @@ def test_rrf_fuse_blends_both_rankings():
     assert ids.index("b") < ids.index("d")
 
 
+def test_combined_fusion_matches_separate_arms_byte_for_byte(tmp_path):
+    """prf2_rm3_fusion_score() shares the first-pass BM25 / feedback scan /
+    re-score-pool traversal between the two arms; its two returned rankings
+    must stay byte-identical to calling prf2_score() and rm3_score()
+    separately (submission/retrieve.py depends on this)."""
+    _load_toy(tmp_path)
+    for q in ["cats", "dogs and coffee", "information retrieval", "python programming language",
+              "zzxqq nonexistent", ""]:
+        p_sep = custom_scorer.prf2_score(
+            q, 100, k1=R._BM25_K1, b=R._BM25_B, feedback_docs=R._PRF2_FEEDBACK_DOCS,
+            expansion_terms=R._PRF2_EXPANSION_TERMS, expansion_weight=R._PRF2_EXPANSION_WEIGHT,
+            support_frac=R._PRF2_SUPPORT_FRAC, rank_weight=True, rank_c=R._PRF2_RANK_C,
+            tf_in_doc=True, weight_mode=0, rescore_pool=R._PRF2_RESCORE_POOL)
+        r_sep = custom_scorer.rm3_score(
+            q, 100, k1=R._BM25_K1, b=R._BM25_B, feedback_docs=R._RM3_FEEDBACK_DOCS,
+            feedback_terms=R._RM3_FEEDBACK_TERMS, lambda_orig=R._RM3_LAMBDA_ORIG, mu=R._RM3_MU,
+            idf_weight=R._RM3_IDF_WEIGHT, min_support=R._RM3_MIN_SUPPORT, rescore_pool=R._RM3_RESCORE_POOL)
+        p_comb, r_comb = custom_scorer.prf2_rm3_fusion_score(
+            q, 100, k1=R._BM25_K1, b=R._BM25_B, p_feedback_docs=R._PRF2_FEEDBACK_DOCS,
+            p_expansion_terms=R._PRF2_EXPANSION_TERMS, p_expansion_weight=R._PRF2_EXPANSION_WEIGHT,
+            p_support_frac=R._PRF2_SUPPORT_FRAC, p_rank_weight=True, p_rank_c=R._PRF2_RANK_C,
+            p_tf_in_doc=True, p_weight_mode=0, r_feedback_docs=R._RM3_FEEDBACK_DOCS,
+            r_feedback_terms=R._RM3_FEEDBACK_TERMS, r_lambda_orig=R._RM3_LAMBDA_ORIG, r_mu=R._RM3_MU,
+            r_idf_weight=R._RM3_IDF_WEIGHT, r_min_support=R._RM3_MIN_SUPPORT, rescore_pool=R._PRF2_RESCORE_POOL)
+        assert p_sep == p_comb
+        assert r_sep == r_comb
+
+
 def test_retrieve_fusion_differs_from_prf_alone_somewhere(tmp_path):
     """Fusion must actually change the ranking vs prf_score alone on at
     least one toy query (otherwise the RM3 arm is inert)."""

@@ -186,6 +186,23 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
                                                         bool rank_weight, double rank_c, bool tf_in_doc,
                                                         int weight_mode, int rescore_pool = 0);
 
+// Shared-work combination of prf2_score and rm3_score for the shipped
+// PRF2 ⊕ RM3 reciprocal-rank fusion (submission/retrieve.py). Returns the
+// two depth-`k` rankings the RRF step consumes; each is bit-identical to
+// calling prf2_score()/rm3_score() separately with the same parameters,
+// but the analyze, the first-pass BM25 feedback set, the feedback-doc
+// forward scan and the re-score-pool forward traversal -- all shared
+// between the two arms -- are each done once rather than twice. `p_*`
+// parameters feed the heuristic arm, `r_*` the relevance-model arm;
+// rescore_pool must be > 0 and is shared by both arms.
+std::pair<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>>
+prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int k, double k1, double b,
+                      int p_feedback_docs, int p_expansion_terms, double p_expansion_weight, double p_support_frac,
+                      bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
+                      int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
+                      bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
+                      int rescore_pool);
+
 // Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
 // reranker over a BM25 top-`pool` candidate set (absent query terms
 // contribute a per-doc constant through smoothing, so QLD only makes

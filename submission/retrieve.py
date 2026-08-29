@@ -91,7 +91,9 @@ _RM3_LAMBDA_ORIG = 0.5
 _RM3_MU = 1000.0
 _RM3_IDF_WEIGHT = 0.5
 _RM3_MIN_SUPPORT = 0.15
-_RM3_RESCORE_POOL = 500
+# The combined fusion pass (prf2_rm3_fusion_score) pools the SAME first-pass
+# top-N for both arms, so the two RESCORE_POOL constants must agree.
+_RM3_RESCORE_POOL = _PRF2_RESCORE_POOL
 
 # --- Reciprocal-rank fusion (Cormack et al. 2009):
 #   score(d) = 1/(c + rank_prf2(d)) + w / (c + rank_rm3(d)).
@@ -176,18 +178,20 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
             "manually, do the same."
         )
     depth = max(k, _FUSION_DEPTH)
-    prf_ranked = custom_scorer.prf2_score(
+    # One combined pass: the analyze, first-pass BM25 feedback set, the
+    # feedback-doc forward scan and the re-score-pool traversal are shared
+    # between the two arms instead of computed twice. The two rankings
+    # returned are byte-identical to the separate prf2_score()/rm3_score()
+    # calls this replaces (tests/test_retrieve_fusion.py,
+    # scripts/codex_benchmark.py --repetitions 30).
+    prf_ranked, rm3_ranked = custom_scorer.prf2_rm3_fusion_score(
         query, depth, k1=_BM25_K1, b=_BM25_B,
-        feedback_docs=_PRF2_FEEDBACK_DOCS, expansion_terms=_PRF2_EXPANSION_TERMS,
-        expansion_weight=_PRF2_EXPANSION_WEIGHT, support_frac=_PRF2_SUPPORT_FRAC,
-        rank_weight=True, rank_c=_PRF2_RANK_C, tf_in_doc=True, weight_mode=0,
-        rescore_pool=_PRF2_RESCORE_POOL,
-    )
-    rm3_ranked = custom_scorer.rm3_score(
-        query, depth, k1=_BM25_K1, b=_BM25_B,
-        feedback_docs=_RM3_FEEDBACK_DOCS, feedback_terms=_RM3_FEEDBACK_TERMS,
-        lambda_orig=_RM3_LAMBDA_ORIG, mu=_RM3_MU, idf_weight=_RM3_IDF_WEIGHT,
-        min_support=_RM3_MIN_SUPPORT, rescore_pool=_RM3_RESCORE_POOL,
+        p_feedback_docs=_PRF2_FEEDBACK_DOCS, p_expansion_terms=_PRF2_EXPANSION_TERMS,
+        p_expansion_weight=_PRF2_EXPANSION_WEIGHT, p_support_frac=_PRF2_SUPPORT_FRAC,
+        p_rank_weight=True, p_rank_c=_PRF2_RANK_C, p_tf_in_doc=True, p_weight_mode=0,
+        r_feedback_docs=_RM3_FEEDBACK_DOCS, r_feedback_terms=_RM3_FEEDBACK_TERMS,
+        r_lambda_orig=_RM3_LAMBDA_ORIG, r_mu=_RM3_MU, r_idf_weight=_RM3_IDF_WEIGHT,
+        r_min_support=_RM3_MIN_SUPPORT, rescore_pool=_PRF2_RESCORE_POOL,
     )
     if not rm3_ranked:
         return prf_ranked[:k]
