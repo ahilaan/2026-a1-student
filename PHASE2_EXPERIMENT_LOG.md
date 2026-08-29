@@ -57,6 +57,8 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 5a | 2026-08-29 | P5 | qld_score (Dirichlet QL reranker, pool 300) | 0.5275 | −0.2039 | — | — | 19.05 | REJECT (reranking BM25 pool collapses it) | no |
 | 5b | 2026-08-29 | P5 | dph_score (parameter-free DFR reranker) | 0.6332 | −0.0982 | — | — | 19.05 | REJECT (below plain BM25) | no |
 | 5c | 2026-08-29 | P5 | RRF fusion prf ⊕ {bm25, dph, qld} various weights | ≤0.7256 | ≤−0.0058 | — | — | 19.05 | REJECT (every mix drags PRF down — same as the old BM25/VSM fusion) | no |
+| 7a | 2026-08-29 | P7 | compound analyzer (COVID-19 → covid,19,#covid19) | 0.6744 | −0.0570 | — | — | 21.70 | REJECT (BM25 −0.025, PRF −0.057, +2.6 MB index) | no |
+| 7b | 2026-08-29 | P7 | compound + drop_compound_digits | 0.6921 | −0.0393 | — | — | 21.58 | REJECT (still well below, still +2.5 MB) | no |
 
 ---
 
@@ -162,7 +164,20 @@ levers (stronger feedback; alternative lexical models + fusion) do not
 clear the existing heuristic PRF on this 50-topic dev set. The classical
 nDCG@10 ceiling here looks close to 0.7314. Remaining upside is
 concentrated in (a) the size/efficiency components — largely banked by P3
-— and (b) genuinely orthogonal signals not yet tried: P7 compound-aware
-analyzer (real COVID-19 / SARS-CoV-2 tokenisation mismatch), and
-latency work (P11/P12) for the efficiency modifier.
+— and (b) genuinely orthogonal signals not yet tried.
+
+### P7 — compound-aware analyzer  ❌ rejected
+
+`emit_compounds` (opt-in, zero cost when off): a hyphen/slash-joined run of
+2+ alphanumeric segments also emits one `#`-prefixed joined token —
+`COVID-19` → `covid, 19, #covid19`; `SARS-CoV-2` → `sar, cov, 2, #sarscov2`
+(components still Porter-stemmed, compound never stemmed).
+`drop_compound_digits` additionally suppresses the standalone bare `19`/`2`.
+A/B on the full corpus: BM25 0.6685 → 0.643/0.646, PRF 0.7314 →
+0.674/0.692, and the index grows **+2.6 MB** (new `#` vocabulary +
+postings). The `#covid19` token only unifies the *hyphenated* surface
+forms — "COVID19" (no separator) still tokenises to `covid19` — so it adds
+rare-term noise without actually collapsing the vocabulary variants that
+error analysis flagged. Analyzer code kept (clean opt-in) for a possible
+future pairing with corpus-derived acronym expansion (P10); not shipped.
 

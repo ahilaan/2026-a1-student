@@ -69,6 +69,9 @@ ANALYZERS = {
     "stopwords": {"remove_stopwords": True, "stem": False},
     "stem": {"remove_stopwords": False, "stem": True},
     "stopwords+stem": {"remove_stopwords": True, "stem": True},
+    "compound": {"remove_stopwords": True, "stem": True, "emit_compounds": True},
+    "compound+dropdigit": {"remove_stopwords": True, "stem": True, "emit_compounds": True,
+                           "drop_compound_digits": True},
 }
 
 # Frozen shipped baseline (submission/retrieve.py constants as of the
@@ -113,7 +116,9 @@ def build_or_load_index(analyzer: str = "stopwords+stem", capture_positions: boo
         idx = InvertedIndex()
         t0 = time.perf_counter()
         idx.build_from_path(corpus, remove_stopwords=cfg["remove_stopwords"], stem=cfg["stem"],
-                            capture_positions=capture_positions)
+                            capture_positions=capture_positions,
+                            emit_compounds=cfg.get("emit_compounds", False),
+                            drop_compound_digits=cfg.get("drop_compound_digits", False))
         build_s = time.perf_counter() - t0
         idx.save(index_dir, with_positions=capture_positions)
         size = _dir_size(index_dir)

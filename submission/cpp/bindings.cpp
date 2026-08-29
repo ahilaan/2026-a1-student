@@ -26,9 +26,11 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init<>())
         .def("build", &InvertedIndex::build, py::arg("doc_ids"), py::arg("texts"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
+             py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
              "Build the index in memory from parallel doc_id/text lists.")
         .def("build_from_path", &InvertedIndex::build_from_path, py::arg("corpus_path"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
+             py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
              "Stream corpus_path directly in C++ and build the index -- Python never "
              "materializes the corpus or copies it across the pybind11 boundary.")
         .def("save", &InvertedIndex::save, py::arg("index_dir"), py::arg("with_positions") = false,

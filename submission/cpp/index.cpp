@@ -402,12 +402,15 @@ void accumulate_document(const std::vector<std::string>& tokens, std::unordered_
 
 void InvertedIndex::build(const std::vector<std::string>& doc_ids,
                            const std::vector<std::string>& texts,
-                           bool remove_stopwords, bool stem, bool capture_positions) {
+                           bool remove_stopwords, bool stem, bool capture_positions,
+                           bool emit_compounds, bool drop_compound_digits) {
     if (doc_ids.size() != texts.size())
         throw std::invalid_argument("InvertedIndex::build: doc_ids and texts must be the same length");
 
     cfg_.remove_stopwords = remove_stopwords;
     cfg_.stem = stem;
+    cfg_.emit_compounds = emit_compounds;
+    cfg_.drop_compound_digits = drop_compound_digits;
     N_ = static_cast<uint32_t>(doc_ids.size());
     external_ids_ = doc_ids;
     doc_len_.assign(N_, 0);
@@ -445,9 +448,11 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
 }
 
 void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
-                                     bool capture_positions) {
+                                     bool capture_positions, bool emit_compounds, bool drop_compound_digits) {
     cfg_.remove_stopwords = remove_stopwords;
     cfg_.stem = stem;
+    cfg_.emit_compounds = emit_compounds;
+    cfg_.drop_compound_digits = drop_compound_digits;
 
     std::ifstream f(corpus_path);
     if (!f) throw std::runtime_error("InvertedIndex::build_from_path: cannot open " + corpus_path);
@@ -629,6 +634,8 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
         write_u8(f, cfg_.remove_stopwords ? 1 : 0);
         write_u8(f, cfg_.stem ? 1 : 0);
         write_u8(f, persist_positions ? 1 : 0);
+        write_u8(f, cfg_.emit_compounds ? 1 : 0);
+        write_u8(f, cfg_.drop_compound_digits ? 1 : 0);
     }
     {
         // docids.bin: count + fixed-width flag. If every external id has
@@ -793,6 +800,8 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
         idx.cfg_.remove_stopwords = read_u8(f) != 0;
         idx.cfg_.stem = read_u8(f) != 0;
         has_positions = read_u8(f) != 0;
+        idx.cfg_.emit_compounds = read_u8(f) != 0;
+        idx.cfg_.drop_compound_digits = read_u8(f) != 0;
     }
     {
         const std::string data = slurp(index_dir + "/docids.bin");

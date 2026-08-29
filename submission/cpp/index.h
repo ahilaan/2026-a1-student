@@ -76,7 +76,8 @@ public:
     // internal doc id (assigned 0..N-1 in that same order).
     void build(const std::vector<std::string>& doc_ids,
                const std::vector<std::string>& texts,
-               bool remove_stopwords, bool stem, bool capture_positions = false);
+               bool remove_stopwords, bool stem, bool capture_positions = false,
+               bool emit_compounds = false, bool drop_compound_digits = false);
 
     // Streams corpus_path directly (one JSON object per line, {"doc_id":
     // ..., "text": ...} — see data/README.md) and builds the index
@@ -87,7 +88,8 @@ public:
     // vectors) stays around for small in-process tests/tooling that
     // already have a corpus in memory.
     void build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
-                          bool capture_positions = false);
+                          bool capture_positions = false,
+                          bool emit_compounds = false, bool drop_compound_digits = false);
 
     void save(const std::string& index_dir, bool with_positions = false) const;
     static InvertedIndex load(const std::string& index_dir);
