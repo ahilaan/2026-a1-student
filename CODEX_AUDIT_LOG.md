@@ -119,13 +119,29 @@ Targets: `< 18.238 MB` (min), `≤ 17.0 MB` (preferred), `≤ 16.5 MB` (stretch)
 | C1 | cross-block first-doc deltas | 16,338,297 | 18,895,287 | −153,663 | byte-identical | **SHIP** (Codex) |
 | C3 | base-alphabet external-ID packing (docids 1,370,661 → 899,535) | 16,338,297 | 18,424,161 | −471,126 | byte-identical | **SHIP** |
 | C2 | 1-byte block header + omit tf-mask/width on all-`tf=1` blocks | 16,153,924 | 18,239,788 | −184,373 | byte-identical | **SHIP** |
-| C5 | PForDelta patched gap blocks (header bit 7) | 14,899,859 | **16,985,723** | −1,254,065 | byte-identical | **SHIP** |
+| C5 | PForDelta patched gap blocks (header bit 7) | 14,899,859 | 16,985,723 | −1,254,065 | byte-identical | **SHIP** |
+| C6 | per-block sparse tf-exception list vs n-bit mask (tf-byte bit 6) | 14,801,795 | **16,887,659** | −98,064 | byte-identical | **SHIP** |
 
-**`16,985,723 B` — under the ≤17 MB target** (−47.3% from the 32,226,981
-Phase-2 baseline; 1.25 MB under the size threshold with margin). magic v5.
-Every change verified: 0/50 full-corpus direct-vs-load ranking mismatches
-(doc-ids + scores), byte-deterministic build, 77 tests pass, shipped
-`retrieve()` output diff-empty, `save()` still < 1 s.
+**`16,887,659 B` — under the ≤17 MB target** (−47.6% from the 32,226,981
+Phase-2 baseline; ~1.35 MB under the size-score threshold, comfortable
+margin if the class median falls). magic v5. Every change verified:
+0/50 full-corpus direct-vs-load ranking mismatches (doc-ids + scores),
+byte-deterministic build, 77 tests + full-corpus equivalence pass, shipped
+`retrieve()` output diff-empty, `save()` < 1 s, build ~18.5 s (unchanged),
+query latency 5.35 ms (unchanged — smaller postings.bin offsets the
+2-arm fusion).
+
+C6 detail: when a block has few tf>1 postings, a `(7-bit position, value)`
+exception list beats the n-bit mask + packed values. Per-block choice by
+exact cost (`8 + 7·exc < n`); tf-width byte bit 6 flags it.
+
+**Compression endgame: stop at 16.89 MB.** Remaining structured wins (C8
+vocab alphabet-pack ≈ −290 KB, C4 variable block size, doclen FoR) are
+each <300 KB and don't change the size-score bucket. The tf stream is
+2.7 MB vs a 2.17 MB entropy floor — a real arithmetic coder could recover
+~500 KB but adds a branchy hot decode path for no leaderboard-bucket gain.
+`scripts/codex_index_analysis.py` (rewritten for v5) has the full bit
+budget.
 
 C5 detail: per block, in addition to the fixed max-gap-width layout, try a
 base width `bw < max`: pack the low `bw` bits of every gap, list the

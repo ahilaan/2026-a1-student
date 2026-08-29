@@ -1086,14 +1086,22 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
                 const uint32_t first_doc_code =
                     base == 0 ? blk[0].doc
                               : blk[0].doc - postings_[entry.offset + base - 1].doc;
+                // C6: when there are few tf>1 postings, a sparse
+                // (7-bit position, value) exception list beats the n-bit
+                // mask. Flagged in bit 6 of the tf-width byte; the count
+                // then precedes as one byte. Chosen per block by exact bit
+                // cost: sparse wins when 8 + 7*exc < n.
+                const bool tf_sparse = has_exc && (8 + 7 * static_cast<long long>(exc) < n);
+
                 append_varint(blockbuf, first_doc_code);
                 blockbuf.push_back(static_cast<char>((gap_bits & 0x3F) | (has_exc ? 0x40 : 0) |
                                                      (patched ? 0x80 : 0)));
-                if (has_exc) blockbuf.push_back(static_cast<char>(tf_bits));
+                if (has_exc) blockbuf.push_back(static_cast<char>((tf_bits & 0x3F) | (tf_sparse ? 0x40 : 0)));
                 if (patched) {
                     blockbuf.push_back(static_cast<char>(pfor_exc));       // <= 127
                     blockbuf.push_back(static_cast<char>(pfor_high_w));
                 }
+                if (tf_sparse) blockbuf.push_back(static_cast<char>(exc)); // <= 127
 
                 bits.clear();
                 BitWriter bw(bits);
@@ -1106,9 +1114,14 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
                         }
                 }
                 if (has_exc) {
-                    for (uint32_t i = 0; i < n; ++i) bw.put(blk[i].tf >= 2 ? 1u : 0u, 1);
-                    for (uint32_t i = 0; i < n; ++i)
-                        if (blk[i].tf >= 2) bw.put(blk[i].tf - 2, tf_bits);
+                    if (tf_sparse) {
+                        for (uint32_t i = 0; i < n; ++i)
+                            if (blk[i].tf >= 2) { bw.put(i, 7); bw.put(blk[i].tf - 2, tf_bits); }
+                    } else {
+                        for (uint32_t i = 0; i < n; ++i) bw.put(blk[i].tf >= 2 ? 1u : 0u, 1);
+                        for (uint32_t i = 0; i < n; ++i)
+                            if (blk[i].tf >= 2) bw.put(blk[i].tf - 2, tf_bits);
+                    }
                 }
                 bw.flush();
                 blockbuf.append(bits);
@@ -1344,10 +1357,13 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                 const bool has_exc = (hdr & 0x40) != 0;
                 const bool patched = (hdr & 0x80) != 0;
                 int tf_bits = 0;
+                bool tf_sparse = false;
                 if (has_exc) {
                     if (pos + 1 > psize)
                         throw std::runtime_error("InvertedIndex::load: truncated postings.bin (tf width)");
-                    tf_bits = static_cast<uint8_t>(pbuf[pos++]);
+                    const uint8_t tb = pbuf[pos++];
+                    tf_bits = tb & 0x3F;
+                    tf_sparse = (tb & 0x40) != 0;
                 }
                 uint32_t pfor_exc = 0;
                 int pfor_high_w = 0;
@@ -1358,6 +1374,14 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                     pfor_high_w = static_cast<uint8_t>(pbuf[pos++]);
                     if (pfor_exc > n || pfor_high_w > 32)
                         throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (pfor header)");
+                }
+                uint32_t tf_exc_count = 0;
+                if (tf_sparse) {
+                    if (pos + 1 > psize)
+                        throw std::runtime_error("InvertedIndex::load: truncated postings.bin (tf exc count)");
+                    tf_exc_count = static_cast<uint8_t>(pbuf[pos++]);
+                    if (tf_exc_count > n)
+                        throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (tf exc count)");
                 }
                 if (gap_bits > 32 || tf_bits > 32)
                     throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (bit width > 32)");
@@ -1377,23 +1401,38 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                 docs[0] = first_doc;
                 for (uint32_t j = 1; j < n; ++j)
                     docs[j] = docs[j - 1] + 1 + g[j - 1];
-                std::vector<uint8_t> is_exc(n, 0);
+
+                std::vector<uint32_t> tf_val(n, 1);
                 uint32_t exc = 0;
-                if (has_exc)
+                if (has_exc && tf_sparse) {
+                    for (uint32_t e = 0; e < tf_exc_count; ++e) {
+                        const uint32_t p = br.get(7);
+                        const uint32_t v = br.get(tf_bits);
+                        if (p >= n)
+                            throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (tf exc position)");
+                        tf_val[p] = 2 + v;
+                    }
+                    exc = tf_exc_count;
+                } else if (has_exc) {
+                    std::vector<uint8_t> is_exc(n, 0);
                     for (uint32_t j = 0; j < n; ++j) { is_exc[j] = static_cast<uint8_t>(br.get(1)); exc += is_exc[j]; }
+                    for (uint32_t j = 0; j < n; ++j)
+                        if (is_exc[j]) tf_val[j] = 2 + br.get(tf_bits);
+                }
 
                 const uint64_t total_bits =
                     static_cast<uint64_t>(gap_bits) * (n - 1)
                     + (patched ? static_cast<uint64_t>(pfor_exc) * (7 + pfor_high_w) : 0)
-                    + (has_exc ? n : 0)
-                    + static_cast<uint64_t>(tf_bits) * exc;
+                    + (has_exc ? (tf_sparse ? static_cast<uint64_t>(exc) * (7 + tf_bits)
+                                            : static_cast<uint64_t>(n) + static_cast<uint64_t>(tf_bits) * exc)
+                               : 0);
                 const size_t block_bytes = static_cast<size_t>((total_bits + 7) / 8);
                 if (pos + block_bytes > psize)
                     throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block body)");
 
                 for (uint32_t j = 0; j < n; ++j) {
                     const uint32_t doc = docs[j];
-                    const uint32_t tf = is_exc[j] ? (2 + br.get(tf_bits)) : 1;
+                    const uint32_t tf = tf_val[j];
                     if (doc >= idx.N_ || (!first_posting && doc <= prev_doc))
                         throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (doc id " +
                                                   std::to_string(doc) + " out of order/range for term '" + term + "')");
