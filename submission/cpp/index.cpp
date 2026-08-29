@@ -771,14 +771,25 @@ void InvertedIndex::ensure_forward_index() const {
     if (forward_built_) return;
     ensure_term_ids();
 
-    forward_index_.assign(N_, {});
     const uint32_t V = static_cast<uint32_t>(id_to_term_.size());
+    // CSR build: (1) count each doc's postings, (2) prefix-sum to row
+    // starts, (3) scatter in term-id order (outer loop id ascending, so
+    // each row comes out ascending without a per-row sort).
+    fwd_offsets_.assign(static_cast<size_t>(N_) + 1, 0);
+    for (uint32_t id = 0; id < V; ++id) {
+        const uint64_t offset = term_offset_[id];
+        const uint32_t df = term_df_[id];
+        for (uint32_t i = 0; i < df; ++i) ++fwd_offsets_[postings_[offset + i].doc + 1];
+    }
+    for (uint32_t d = 0; d < N_; ++d) fwd_offsets_[d + 1] += fwd_offsets_[d];
+    fwd_data_.resize(fwd_offsets_[N_]);
+    std::vector<uint64_t> cursor(fwd_offsets_.begin(), fwd_offsets_.end() - 1);
     for (uint32_t id = 0; id < V; ++id) {
         const uint64_t offset = term_offset_[id];
         const uint32_t df = term_df_[id];
         for (uint32_t i = 0; i < df; ++i) {
             const Posting& p = postings_[offset + i];
-            forward_index_[p.doc].emplace_back(id, p.tf);
+            fwd_data_[cursor[p.doc]++] = {id, p.tf};
         }
     }
     forward_built_ = true;
@@ -795,12 +806,12 @@ uint64_t splitmix64(uint64_t x) {
 
 void InvertedIndex::ensure_simhash() const {
     if (simhash_ready_) return;
-    ensure_forward_index();  // forward_index_ + term ids/idf
+    ensure_forward_index();  // CSR forward index + term ids/idf
 
     simhash_.assign(N_, 0);
     for (uint32_t d = 0; d < N_; ++d) {
         double acc[64] = {0.0};
-        for (const auto& tt : forward_index_[d]) {
+        for (const auto& tt : forward_terms(d)) {
             const uint64_t h = splitmix64(tt.first);
             const double w = term_idf_[tt.first] * (1.0 + std::log(static_cast<double>(tt.second)));
             for (int bit = 0; bit < 64; ++bit)

@@ -153,8 +153,22 @@ public:
     // which the term-indexed inverted structure can't answer without
     // scanning the whole vocabulary) triggers it, via ensure_forward_index().
     void ensure_forward_index() const;
-    const std::vector<std::pair<uint32_t, uint32_t>>& forward_terms(uint32_t internal_id) const {
-        return forward_index_[internal_id];
+    // A document's forward postings as a contiguous [begin,end) span of
+    // (term_id, tf) pairs, term_id ascending. The span points into one
+    // shared CSR buffer (fwd_data_), not a per-doc heap vector -- one
+    // allocation for the whole forward index instead of N. Returned by
+    // value (two pointers); iterate with a range-for exactly as before.
+    struct ForwardRow {
+        const std::pair<uint32_t, uint32_t>* b_ = nullptr;
+        const std::pair<uint32_t, uint32_t>* e_ = nullptr;
+        const std::pair<uint32_t, uint32_t>* begin() const { return b_; }
+        const std::pair<uint32_t, uint32_t>* end() const { return e_; }
+        std::size_t size() const { return static_cast<std::size_t>(e_ - b_); }
+        bool empty() const { return b_ == e_; }
+    };
+    ForwardRow forward_terms(uint32_t internal_id) const {
+        return {fwd_data_.data() + fwd_offsets_[internal_id],
+                fwd_data_.data() + fwd_offsets_[internal_id + 1]};
     }
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
 
@@ -264,7 +278,10 @@ private:
 
     mutable bool forward_built_ = false;
     mutable std::vector<std::string> id_to_term_;
-    mutable std::vector<std::vector<std::pair<uint32_t, uint32_t>>> forward_index_;  // doc -> [(term_id, tf)]
+    // Forward index in CSR form: doc d's (term_id, tf) pairs are
+    // fwd_data_[fwd_offsets_[d] .. fwd_offsets_[d+1]), term_id ascending.
+    mutable std::vector<uint64_t> fwd_offsets_;                      // N+1 entries
+    mutable std::vector<std::pair<uint32_t, uint32_t>> fwd_data_;    // sum(df) entries
 
     mutable bool simhash_ready_ = false;
     mutable std::vector<uint64_t> simhash_;

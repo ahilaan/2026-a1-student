@@ -1112,7 +1112,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     double r_background_mass = 0.0;
     for (int i = 0; i < F_max; ++i) {
         const uint32_t doc = initial[i].first;
-        const std::vector<std::pair<uint32_t, uint32_t>>& fterms = index.forward_terms(doc);
+        const InvertedIndex::ForwardRow fterms = index.forward_terms(doc);
         if (i < F_r) {
             const double dl = static_cast<double>(index.doc_length(doc));
             const double denom = dl + r_mu;
