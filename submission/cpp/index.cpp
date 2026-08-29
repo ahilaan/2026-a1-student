@@ -27,7 +27,7 @@ namespace {
 // 8-byte postings. The in-memory Posting array every scorer sees remains
 // unchanged. Bumping the magic rejects an old index_dir with a clear error
 // rather than silently misreading it.
-constexpr char kMagic[8] = {'S', 'P', 'I', 'D', 'X', '0', '0', '4'};
+constexpr char kMagic[8] = {'S', 'P', 'I', 'D', 'X', '0', '0', '5'};
 constexpr uint32_t kPostingBlock = 128;
 
 int bit_width(uint32_t x) {
@@ -61,6 +61,15 @@ struct BitWriter {
             nbits -= 8;
         }
     }
+    // Same, for values wider than 32 bits (external-ID base-alphabet codes).
+    void put_wide(uint64_t val, int width) {
+        while (width > 0) {
+            const int chunk = width < 24 ? width : 24;
+            put(static_cast<uint32_t>(val) & ((1u << chunk) - 1), chunk);
+            val >>= chunk;
+            width -= chunk;
+        }
+    }
     void flush() {
         if (nbits > 0) {
             out.push_back(static_cast<char>(acc & 0xFF));
@@ -88,6 +97,17 @@ struct BitReader {
         const uint32_t v = static_cast<uint32_t>(acc) & mask;
         acc >>= width;
         nbits -= width;
+        return v;
+    }
+    uint64_t get_wide(int width) {
+        uint64_t v = 0;
+        int shift = 0;
+        while (width > 0) {
+            const int chunk = width < 24 ? width : 24;
+            v |= static_cast<uint64_t>(get(chunk)) << shift;
+            shift += chunk;
+            width -= chunk;
+        }
         return v;
     }
 };
@@ -892,26 +912,75 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
         f.write(out.data(), static_cast<std::streamsize>(out.size()));
     }
     {
-        // docids.bin: count + fixed-width flag. If every external id has
-        // the same length (TREC-COVID's 8-char cord_uids, TREC docnos,
-        // ...), store that length once and concatenate the bytes -- no
-        // per-id length field. Otherwise fall back to a varint length per
-        // id. Generic, not corpus-specific.
+        // docids.bin: count(varint) + mode(u8), then:
+        //   mode 0: per id  varint(len) + raw bytes        (fallback)
+        //   mode 1: fixed L: varint(L) + N*L raw bytes      (uniform length)
+        //   mode 2: fixed L + small alphabet A: varint(L) + u8(|A|) + A
+        //           bytes (sorted) + N * bits_per_id bit-packed base-|A|
+        //           codes, bits_per_id = bit_width(|A|^L - 1).
+        // Mode 2 packs an 8-char base-36 id (cord_uid, TREC docno, ...) in
+        // ~42 bits instead of 64 -- generic, reversible, no corpus-specific
+        // string parsing. Chosen only when it beats mode 1's byte count.
         std::string out;
         append_varint(out, N_);
         bool fixed = N_ > 0;
         const size_t L0 = N_ > 0 ? external_ids_[0].size() : 0;
         for (const auto& id : external_ids_)
             if (id.size() != L0) { fixed = false; break; }
-        out.push_back(fixed ? 1 : 0);
-        if (fixed) {
-            append_varint(out, static_cast<uint32_t>(L0));
-            for (const auto& id : external_ids_) out.append(id);
-        } else {
+
+        int mode = fixed ? 1 : 0;
+        std::string alphabet;
+        int bits_per_id = 0;
+        if (fixed && L0 > 0 && L0 <= 12) {
+            std::vector<bool> seen(256, false);
+            for (const auto& id : external_ids_)
+                for (unsigned char c : id) seen[c] = true;
+            for (int c = 0; c < 256; ++c)
+                if (seen[c]) alphabet.push_back(static_cast<char>(c));
+            const size_t A = alphabet.size();
+            // |A|^L - 1 must fit u64.
+            bool fits = A >= 2;
+            unsigned long long maxcode = 0;
+            if (fits) {
+                unsigned long long p = 1;
+                for (size_t i = 0; i < L0 && fits; ++i) {
+                    if (p > (~0ull) / A) fits = false;
+                    else p *= A;
+                }
+                if (fits) maxcode = p - 1;
+            }
+            if (fits) {
+                for (unsigned long long m = maxcode; m; m >>= 1) ++bits_per_id;
+                const size_t mode2_bytes = 1 + alphabet.size() + (static_cast<size_t>(bits_per_id) * N_ + 7) / 8;
+                const size_t mode1_bytes = static_cast<size_t>(L0) * N_;
+                if (bits_per_id > 0 && bits_per_id <= 64 && mode2_bytes < mode1_bytes) mode = 2;
+            }
+        }
+        out.push_back(static_cast<char>(mode));
+        if (mode == 0) {
             for (const auto& id : external_ids_) {
                 append_varint(out, static_cast<uint32_t>(id.size()));
                 out.append(id);
             }
+        } else if (mode == 1) {
+            append_varint(out, static_cast<uint32_t>(L0));
+            for (const auto& id : external_ids_) out.append(id);
+        } else {  // mode 2
+            append_varint(out, static_cast<uint32_t>(L0));
+            out.push_back(static_cast<char>(alphabet.size()));
+            out.append(alphabet);
+            int rank[256];
+            for (int c = 0; c < 256; ++c) rank[c] = -1;
+            for (size_t i = 0; i < alphabet.size(); ++i)
+                rank[static_cast<unsigned char>(alphabet[i])] = static_cast<int>(i);
+            const uint64_t A = alphabet.size();
+            BitWriter bw(out);
+            for (const auto& id : external_ids_) {
+                uint64_t code = 0;
+                for (unsigned char c : id) code = code * A + static_cast<uint64_t>(rank[c]);
+                bw.put_wide(code, bits_per_id);
+            }
+            bw.flush();
         }
         std::ofstream f;
         open_out(f, index_dir + "/docids.bin");
@@ -973,32 +1042,37 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
                 const uint32_t n = std::min<uint32_t>(kPostingBlock, entry.df - base);
                 const Posting* blk = &postings_[entry.offset + base];
 
-                uint32_t max_gap = 0, max_tf = 0;
+                uint32_t max_gap = 0, max_tf = 0, exc = 0;
                 for (uint32_t i = 1; i < n; ++i)
                     max_gap = std::max(max_gap, blk[i].doc - blk[i - 1].doc - 1);
                 for (uint32_t i = 0; i < n; ++i)
-                    if (blk[i].tf >= 2) max_tf = std::max(max_tf, blk[i].tf - 2);
-                const int gap_bits = bit_width(max_gap);
+                    if (blk[i].tf >= 2) { max_tf = std::max(max_tf, blk[i].tf - 2); ++exc; }
+                const int gap_bits = bit_width(max_gap);   // <= ~19 in practice
                 const int tf_bits = bit_width(max_tf);
+                const bool has_exc = exc > 0;
 
                 blockbuf.clear();
-                // Block 0 remains term-absolute. Later block starts are
-                // exact deltas from the preceding block's final posting;
-                // unlike the packed intra-block gaps, this value is not
-                // biased by one.
+                // Block 0 remains term-absolute; later block starts are the
+                // exact (unbiased) delta from the preceding block's last
+                // posting. Then one header byte: bits 0-5 = gap_bits,
+                // bit 6 = "has tf>1 exceptions". A block with no exceptions
+                // (37% of blocks -- all tf==1) then costs ZERO for the tf
+                // mask and the tf-width byte.
                 const uint32_t first_doc_code =
                     base == 0 ? blk[0].doc
                               : blk[0].doc - postings_[entry.offset + base - 1].doc;
                 append_varint(blockbuf, first_doc_code);
-                blockbuf.push_back(static_cast<char>(gap_bits));
-                blockbuf.push_back(static_cast<char>(tf_bits));
+                blockbuf.push_back(static_cast<char>((gap_bits & 0x3F) | (has_exc ? 0x40 : 0)));
+                if (has_exc) blockbuf.push_back(static_cast<char>(tf_bits));
 
                 bits.clear();
                 BitWriter bw(bits);
                 for (uint32_t i = 1; i < n; ++i) bw.put(blk[i].doc - blk[i - 1].doc - 1, gap_bits);
-                for (uint32_t i = 0; i < n; ++i) bw.put(blk[i].tf >= 2 ? 1u : 0u, 1);
-                for (uint32_t i = 0; i < n; ++i)
-                    if (blk[i].tf >= 2) bw.put(blk[i].tf - 2, tf_bits);
+                if (has_exc) {
+                    for (uint32_t i = 0; i < n; ++i) bw.put(blk[i].tf >= 2 ? 1u : 0u, 1);
+                    for (uint32_t i = 0; i < n; ++i)
+                        if (blk[i].tf >= 2) bw.put(blk[i].tf - 2, tf_bits);
+                }
                 bw.flush();
                 blockbuf.append(bits);
                 postings_f.write(blockbuf.data(), static_cast<std::streamsize>(blockbuf.size()));
@@ -1095,9 +1169,9 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
         const uint32_t count = read_varint_buf(buf, data.size(), pos);
         if (count != idx.N_) throw std::runtime_error("InvertedIndex::load: docids.bin count mismatch");
         if (pos >= data.size()) throw std::runtime_error("InvertedIndex::load: truncated docids.bin");
-        const bool fixed = buf[pos++] != 0;
+        const int mode = buf[pos++];
         idx.external_ids_.resize(count);
-        if (fixed) {
+        if (mode == 1) {
             const uint32_t L = read_varint_buf(buf, data.size(), pos);
             if (pos + static_cast<size_t>(L) * count > data.size())
                 throw std::runtime_error("InvertedIndex::load: truncated docids.bin (fixed-width body)");
@@ -1105,7 +1179,7 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                 idx.external_ids_[i].assign(data, pos, L);
                 pos += L;
             }
-        } else {
+        } else if (mode == 0) {
             for (uint32_t i = 0; i < count; ++i) {
                 const uint32_t L = read_varint_buf(buf, data.size(), pos);
                 if (pos + L > data.size())
@@ -1113,6 +1187,34 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                 idx.external_ids_[i].assign(data, pos, L);
                 pos += L;
             }
+        } else if (mode == 2) {
+            const uint32_t L = read_varint_buf(buf, data.size(), pos);
+            if (pos >= data.size()) throw std::runtime_error("InvertedIndex::load: truncated docids.bin (alphabet)");
+            const uint32_t A = buf[pos++];
+            if (A < 2 || pos + A > data.size())
+                throw std::runtime_error("InvertedIndex::load: corrupt docids.bin (alphabet size)");
+            const std::string alphabet(data, pos, A);
+            pos += A;
+            unsigned long long maxcode = 0, p = 1;
+            for (uint32_t i = 0; i < L; ++i) { p *= A; }
+            maxcode = p - 1;
+            int bits_per_id = 0;
+            for (unsigned long long m = maxcode; m; m >>= 1) ++bits_per_id;
+            const size_t need = (static_cast<size_t>(bits_per_id) * count + 7) / 8;
+            if (pos + need > data.size())
+                throw std::runtime_error("InvertedIndex::load: truncated docids.bin (packed codes)");
+            BitReader br{buf + pos, buf + data.size()};
+            std::string id(L, '\0');
+            for (uint32_t i = 0; i < count; ++i) {
+                uint64_t code = br.get_wide(bits_per_id);
+                for (uint32_t j = 0; j < L; ++j) {
+                    id[L - 1 - j] = alphabet[code % A];
+                    code /= A;
+                }
+                idx.external_ids_[i] = id;
+            }
+        } else {
+            throw std::runtime_error("InvertedIndex::load: unknown docids.bin mode");
         }
     }
     {
@@ -1198,10 +1300,17 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                             term + "')");
                     first_doc = prev_doc + first_doc_code;
                 }
-                if (pos + 2 > psize)
+                if (pos + 1 > psize)
                     throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block header)");
-                const int gap_bits = static_cast<uint8_t>(pbuf[pos++]);
-                const int tf_bits = static_cast<uint8_t>(pbuf[pos++]);
+                const uint8_t hdr = pbuf[pos++];
+                const int gap_bits = hdr & 0x3F;
+                const bool has_exc = (hdr & 0x40) != 0;
+                int tf_bits = 0;
+                if (has_exc) {
+                    if (pos + 1 > psize)
+                        throw std::runtime_error("InvertedIndex::load: truncated postings.bin (tf width)");
+                    tf_bits = static_cast<uint8_t>(pbuf[pos++]);
+                }
                 if (gap_bits > 32 || tf_bits > 32)
                     throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (bit width > 32)");
 
@@ -1210,12 +1319,14 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                 docs[0] = first_doc;
                 for (uint32_t j = 1; j < n; ++j)
                     docs[j] = docs[j - 1] + 1 + br.get(gap_bits);
-                std::vector<uint8_t> is_exc(n);
+                std::vector<uint8_t> is_exc(n, 0);
                 uint32_t exc = 0;
-                for (uint32_t j = 0; j < n; ++j) { is_exc[j] = static_cast<uint8_t>(br.get(1)); exc += is_exc[j]; }
+                if (has_exc)
+                    for (uint32_t j = 0; j < n; ++j) { is_exc[j] = static_cast<uint8_t>(br.get(1)); exc += is_exc[j]; }
 
                 const uint64_t total_bits =
-                    static_cast<uint64_t>(gap_bits) * (n - 1) + n + static_cast<uint64_t>(tf_bits) * exc;
+                    static_cast<uint64_t>(gap_bits) * (n - 1) + (has_exc ? n : 0) +
+                    static_cast<uint64_t>(tf_bits) * exc;
                 const size_t block_bytes = static_cast<size_t>((total_bits + 7) / 8);
                 if (pos + block_bytes > psize)
                     throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block body)");

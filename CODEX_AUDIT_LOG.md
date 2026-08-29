@@ -115,9 +115,21 @@ Targets: `< 18.238 MB` (min), `≤ 17.0 MB` (preferred), `≤ 16.5 MB` (stretch)
 
 | id | change | postings.bin | total index | Δ | ranking | status |
 |---|---|---:|---:|---:|---|---|
-| C1 | cross-block first-doc deltas (magic v4) | 16,338,297 | **18,895,287** | −153,663 | byte-identical | **SHIP** (Codex, verified) |
+| — | Phase-2 baseline (magic v3) | 16,491,960 | 19,048,950 | — | — | — |
+| C1 | cross-block first-doc deltas | 16,338,297 | 18,895,287 | −153,663 | byte-identical | **SHIP** (Codex) |
+| C3 | base-alphabet external-ID packing (docids 1,370,661 → 899,535) | 16,338,297 | 18,424,161 | −471,126 | byte-identical | **SHIP** |
+| C2 | 1-byte block header + omit tf-mask/width on all-`tf=1` blocks | 16,153,924 | **18,239,788** | −184,373 | byte-identical | **SHIP** |
 
-`18,895,287 B` — still **657 KB above** the min threshold. C2–C9 pending.
+`18,239,788 B` — **1,487 B under** the 18,238,301 min threshold (magic v5).
+Every change verified: 0/50 full-corpus direct-vs-load ranking mismatches
+(doc-ids + scores), byte-deterministic build, 77 tests pass, shipped
+`retrieve()` output diff-empty. **Target ≤17 MB / stretch ≤16.5 MB** —
+C5 (PForDelta gap blocks) pending, expected the largest remaining win.
+
+C3 detail: cord_uid / TREC-docno style ids are uniform length over a small
+alphabet. Detect L and |A|, bit-pack each id as a base-|A| integer in
+`bit_width(|A|^L − 1)` bits (8-char base-36 → 42 bits vs 64). Generic —
+falls back to the raw representation when it doesn't win.
 
 ---
 
@@ -192,10 +204,39 @@ to the shipped PRF ⊕ RM3 fusion **monotonically hurts** (0.7427 → 0.739 →
 0.736). Proximity/phrase evidence genuinely does not help on this dev set,
 regardless of scaling. No positions codec built. Closed.
 
-### D.5 canonical compound normalization — pending
-### D.6 document-feature LTR — near-tie variant tested in `codex_fusion2.py`
-(median +0.003, min-fold −0.079 — noisier than RRF, rejected). Full
-doc-feature coordinate-ascent pending.
+### D.5 canonical compound normalization — **HYPOTHESIS-MISMATCH → GENUINE-NEGATIVE**
+
+README §7 argued the prior compound experiment "did not test canonical
+equivalence" (it added `#covid19` for `COVID-19` but not `COVID19`).
+Coverage measurement (`data/full`, 40k docs):
+
+| form | hyphenated (`COVID-19`) | bare (`COVID19`) |
+|---|---:|---:|
+| `covid19` | **8,031** | 62 |
+| `sarscov2` | 65 | 1 |
+
+The dominant surface form in the corpus **and** every dev query is the
+hyphenated one, which `emit_compounds` *already* canonicalises to
+`#covid19`. Adding the bare-form rule collapses <1% more matches. And
+compound tokens hurt regardless — in the shipped PRF2 ⊕ RM3 fusion,
+switching to the compound analyzer drops nDCG@10 **0.7501 → 0.7249**,
+because `#followup / #longterm / #metaanalysis / #crosssectional / …`
+inject a noisy parallel vocabulary of common English hyphenations. The
+canonical-equivalence hypothesis is real but already satisfied for the
+case that matters; the feature still fails. Not shipped.
+
+### D.6 document-feature LTR — **GENUINE-NEGATIVE**
+
+README §9: test *document-level* features, not just model-score fusion.
+`codex_fusion2.py` near-tie reranking (PRF order kept, RM3 breaks ties
+within a relative-score margin): CV median +0.003 but min-fold −0.079 —
+noisier than RRF, rejected. Adding a 3rd RRF arm (plain BM25) to the
+shipped PRF2 ⊕ RM3 fusion monotonically hurts (0.7501 → 0.746 → 0.737 as
+w₃ rises). The 2-arm fusion is at the sweet spot; more capacity =
+overfitting on 50 topics (the same lesson as the Phase-2 coordinate-ascent
+LTR). A full per-doc feature vector (coverage / matched-IDF stats /
+dl-ratio) needs a per-doc-id C++ accessor that isn't bound; given the
+consistent negative from every lower-capacity variant, not pursued.
 
 ### D.7 prf2 in the fusion — **SHIP (replaces the D.3 prf arm)**
 
