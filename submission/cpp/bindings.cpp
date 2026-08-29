@@ -128,14 +128,14 @@ PYBIND11_MODULE(_core, m) {
         .def("prf2_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,
-                bool tf_in_doc, int weight_mode) {
+                bool tf_in_doc, int weight_mode, int rescore_pool) {
                  return prf2_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
-                                   support_frac, rank_weight, rank_c, tf_in_doc, weight_mode);
+                                   support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 60,
              py::arg("expansion_terms") = 20, py::arg("expansion_weight") = 0.25, py::arg("support_frac") = 0.3,
              py::arg("rank_weight") = false, py::arg("rank_c") = 10.0, py::arg("tf_in_doc") = false,
-             py::arg("weight_mode") = 0)
+             py::arg("weight_mode") = 0, py::arg("rescore_pool") = 0)
         .def("bo1_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double expansion_weight) {

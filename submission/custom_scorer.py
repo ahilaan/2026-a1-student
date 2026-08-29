@@ -81,6 +81,21 @@ def proximity_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, lambda
     return _INDEX._cpp.proximity_score(query, k, k1, b, lambda_, mode)
 
 
+def prf2_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 60,
+               expansion_terms: int = 30, expansion_weight: float = 0.2, support_frac: float = 0.2,
+               rank_weight: bool = True, rank_c: float = 10.0, tf_in_doc: bool = True,
+               weight_mode: int = 0, rescore_pool: int = 0) -> List[Tuple[str, float]]:
+    """The heuristic PRF with weighted feedback evidence
+    (submission/cpp/custom_scorer.cpp prf2_score): each feedback doc's vote
+    for a candidate term is weighted by 1/(rank_c+rank) instead of a flat
+    count, and damped by 1+ln tf(w,d). Slightly unstable on its own, but a
+    stronger first arm than prf_score for the shipped PRF2 ⊕ RM3 fusion —
+    see CODEX_AUDIT_LOG.md D.7 and retrieve.py."""
+    _require_index()
+    return _INDEX._cpp.prf2_score(query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                  support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool)
+
+
 def rm3_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 20,
               feedback_terms: int = 50, lambda_orig: float = 0.6, mu: float = 1000.0, temp: float = 1.0,
               rank_weight: bool = False, rank_c: float = 60.0, idf_weight: float = 0.0,

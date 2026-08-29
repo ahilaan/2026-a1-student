@@ -142,15 +142,20 @@ robustly beats the baseline:**
 | | nDCG@10 | MAP@10 | P@10 |
 |---|---:|---:|---:|
 | shipped PRF (baseline) | 0.7314 | 0.0181 | 0.806 |
-| **PRF ⊕ RM3 RRF (w=0.6, c=60, depth 100)** | **0.7427** | **0.0192** | **0.824** |
+| PRF ⊕ RM3 RRF (w=0.6) | 0.7427 | 0.0192 | 0.824 |
+| **PRF2 ⊕ RM3 RRF (w=0.4, c=60, depth 100)** — SHIPPED | **0.7501** | **0.0195** | **0.822** |
 
-Repeated nested topic CV (5 seeds × 5 folds, single ship config, no grid
-selection): **mean dNDCG@10 +0.0113, median +0.0058, pos-frac 0.76**,
-dMAP +0.0009 pos-frac 0.80, paired-bootstrap P(mean Δ > 0) = 0.85,
-insensitive to RM3 params / fusion weight / fusion method (RRF > z-score >
-near-tie). **SHIPPED** — `submission/retrieve.py`, commit on branch
-`codex-audit`. See `scripts/codex_fusion.py` / `codex_fusion2.py`,
-`CODEX_AUDIT_LOG.md` §D, `runs/codex_audit/fusion*.json`.
+(PRF2 = the rank-weighted / tf-damped heuristic PRF, "rejected alone" in
+Phase 2 for instability — but in the fusion it beats plain PRF; the prior
+call never tested prf2 fused. Codex audit §D.7.)
+
+Repeated nested topic CV (5 seeds × 5 folds, single ship config):
+**mean dNDCG@10 +0.0187, median +0.0174, pos-frac 0.84**, dMAP +0.0013,
+paired-bootstrap P(mean Δ > 0) = **0.95**, w=0.4 CV-picked on 17/25 folds.
+**SHIPPED** — `submission/retrieve.py`, branch `codex-audit`. Latency
+5.4 → 5.6 ms (both arms use `rescore_pool=500`). See
+`scripts/codex_fusion*.py`, `CODEX_AUDIT_LOG.md` §D.3/D.7,
+`runs/codex_audit/fusion*.json` / `prf2_fusion*.json`.
 
 The rest of this log's quality conclusions (Bo1, QLD, DPH, SDM, P7, P9,
 P10, LTR-over-model-scores) were re-checked and **stand** — none was

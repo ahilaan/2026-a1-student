@@ -168,12 +168,64 @@ P@10 0.824. 73 tests pass. Classification: **BUG-FOUND → SHIP**.
 Cost: mean query latency 5.4 → **10.2 ms** (rigorous 30× benchmark,
 `runs/codex_audit/fusion_latency_30x.json`). Latency optimisation in §E.
 
-### D.1 QLD sanity sweep — pending
-### D.2 DPH re-confirm — pending
-### D.4 SDM feature-scale audit — pending
+### D.1 QLD sanity sweep — **GENUINE-NEGATIVE**
+`scripts/phase2_eval` mu × pool grid: mu=500 → 0.599, mu=1500 → 0.528,
+mu=3000 → 0.489 — every setting far below plain BM25 (0.669), pool-invariant
+(100/300/1000 identical to 3 dp). Oracle-verified (B.1) — no bug. QLD-vs-PRF
+per-topic nDCG correlation **0.72** (highly correlated → fusion can't help).
+Dirichlet QL's `1/(dl+μ)` length term dominates once the pool is
+coverage-homogeneous; this is inherent QL behaviour, not an implementation
+error. Closed.
+
+### D.2 DPH re-confirm — **GENUINE-NEGATIVE** (edge bug fixed, corpus result unchanged)
+Full-corpus nDCG@10 **0.6332** (pool 100/300/1000 identical), all finite
+with the `f>=dl` guard. RRF(PRF ⊕ DPH) ≤ 0.7231 at every weight — DPH is
+both weaker and too correlated. Closed.
+
+### D.4 SDM feature-scale audit — **GENUINE-NEGATIVE** (README hypothesis disproven)
+README §8.2 argued the prior lambda sweep was meaningless because SDM
+components were on a different scale from the base score. Re-tested with
+**RRF fusion** (rank-based → scale-invariant by construction): PRF ⊕
+SDM-reranked-pool, `λ_ordered ∈ {0.02…0.2}`, RRF w ∈ {0.3,0.5,0.7} — best
+is **+0.0002** (noise), most combos negative. Adding SDM as a 3rd RRF arm
+to the shipped PRF ⊕ RM3 fusion **monotonically hurts** (0.7427 → 0.739 →
+0.736). Proximity/phrase evidence genuinely does not help on this dev set,
+regardless of scaling. No positions codec built. Closed.
+
 ### D.5 canonical compound normalization — pending
-### D.6 document-feature LTR — pending
-### D.7 prf2 feedback-drift hybrid — pending
+### D.6 document-feature LTR — near-tie variant tested in `codex_fusion2.py`
+(median +0.003, min-fold −0.079 — noisier than RRF, rejected). Full
+doc-feature coordinate-ascent pending.
+
+### D.7 prf2 in the fusion — **SHIP (replaces the D.3 prf arm)**
+
+`prf2_score` (heuristic PRF + `1/(rank_c+rank)` feedback-doc weighting +
+`1+ln tf` damping) was "rejected alone" in Phase 2 as a narrow unstable
++0.0098 peak. **In the fusion its instability is complemented by RM3 and
+its higher ceiling shows through** — and this was missed because the prior
+work never fused prf2:
+
+| arm 1 | ⊕ RM3, full-dev nDCG@10 | CV mean dNDCG | pos-frac | bootstrap |
+|---|---:|---:|---:|---:|
+| prf (D.3, shipped) | 0.7427 (+0.0113) | +0.0113 | 0.76 | 0.85 |
+| **prf2 (D.7)** | **0.7501 (+0.0187)** | **+0.0156** | **0.80–0.84** | **0.95** |
+
+Robust across prf2 configs (prf2a +0.0176 / prf2b +0.0168) and fusion
+weight; w=0.4 CV-picked on 17/25 folds, 0.5 on 7/25. Per-topic (w=0.4):
+28 up / 7 same / 15 down; worst = topic 28 (−0.21, the one topic prf2
+always regresses — "hydroxychloroquine value").
+
+**SHIPPED** `submission/retrieve.py`: `retrieve()` = RRF(
+`prf2_score`(F60/M30/w0.20/support0.20/rank_weight/rank_c10/tf_in_doc,
+`rescore_pool=500`) ⊕ `rm3_score`(F50/M15/idf_weight0.5/λ0.5/support0.15/
+μ1000, `rescore_pool=500`) ) with w=0.4, c=60, depth 100.
+
+Full harness: **nDCG@10 0.7501, MAP@10 0.0195, P@10 0.822**, MRR 0.9367.
+Provisional score 0.5138 → **0.5270 (+0.0132)**. 73 tests pass.
+Latency (30× benchmark, both arms pooled): **5.56 ms** median-rep-mean,
+p95 7.13 — back to the pre-fusion 5.40 ms. Classification: **BUG-FOUND +
+HYPOTHESIS-MISMATCH → SHIP** (the "prf2 too unstable" call was correct
+*for prf2 alone*, wrong for prf2 in a fusion).
 
 ## E. Query-latency profile
 

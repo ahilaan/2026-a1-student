@@ -933,21 +933,32 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, double support_frac,
                                                         bool rank_weight, double rank_c, bool tf_in_doc,
-                                                        int weight_mode) {
+                                                        int weight_mode, int rescore_pool) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
     std::unordered_map<std::string, uint32_t> orig_qtf;
     for (auto& t : orig_tokens) ++orig_qtf[t];
 
-    auto initial = feedback_set(index, orig_qtf, k1, b, feedback_docs);
+    const int pool_n = rescore_pool > 0 ? std::max(feedback_docs, rescore_pool) : feedback_docs;
+    auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
 
     std::unordered_map<std::string, double> final_weights;
     for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
+    const auto finish = [&]() {
+        if (rescore_pool > 0) {
+            std::vector<uint32_t> pool;
+            const int np = std::min<int>(rescore_pool, static_cast<int>(initial.size()));
+            pool.reserve(np);
+            for (int i = 0; i < np; ++i) pool.push_back(initial[i].first);
+            return weighted_bm25_pool(index, final_weights, k1, b, k, pool);
+        }
+        return weighted_bm25_topk(index, final_weights, k1, b, k);
+    };
     if (initial.empty())
         return weighted_bm25_topk(index, final_weights, k1, b, k);
 
-    const int F = static_cast<int>(initial.size());
+    const int F = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
     index.ensure_forward_index();
 
     // support signal: sum over feedback docs containing w of
@@ -978,7 +989,7 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
     }
     const int M = std::min<int>(expansion_terms, static_cast<int>(cands.size()));
     if (M <= 0)
-        return weighted_bm25_topk(index, final_weights, k1, b, k);
+        return finish();
     std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
                        [](const auto& a, const auto& b) { return a.second > b.second; });
     cands.resize(M);
@@ -988,7 +999,7 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
         const double w = weight_mode == 1 ? expansion_weight * (c.second / info_max) : expansion_weight;
         final_weights[index.term_for_id(c.first)] = w;
     }
-    return weighted_bm25_topk(index, final_weights, k1, b, k);
+    return finish();
 }
 
 std::vector<std::pair<std::string, double>> sdm_score(const InvertedIndex& index, const std::string& query, int k,

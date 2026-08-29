@@ -184,7 +184,7 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, double support_frac,
                                                         bool rank_weight, double rank_c, bool tf_in_doc,
-                                                        int weight_mode);
+                                                        int weight_mode, int rescore_pool = 0);
 
 // Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
 // reranker over a BM25 top-`pool` candidate set (absent query terms
