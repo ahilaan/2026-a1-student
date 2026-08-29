@@ -152,11 +152,16 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
 //      mass equals |Q| (keeps the weighted-BM25 score magnitude stable
 //      across queries), and the final ranking is weighted BM25 over the
 //      interpolated per-term weights.
+//   rescore_pool > 0: the final weighted-BM25 pass scores only the
+//   first-pass BM25 top-`rescore_pool` documents (via the forward index)
+//   instead of every expansion term's whole postings list -- exact BM25
+//   for pooled docs, ~4x faster, used by the shipped PRF ⊕ RM3 fusion.
 std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int feedback_terms,
                                                         double lambda_orig, double mu, double temp,
                                                         bool rank_weight, double rank_c,
-                                                        double idf_weight = 0.0, double min_support = 0.0);
+                                                        double idf_weight = 0.0, double min_support = 0.0,
+                                                        int rescore_pool = 0);
 
 // prf2_score — the shipped heuristic prf_score with the weighted-evidence
 // knobs from PLAN P1 §6 opened up (prf_score itself stays frozen as the

@@ -83,6 +83,11 @@ _RM3_LAMBDA_ORIG = 0.5
 _RM3_MU = 1000.0
 _RM3_IDF_WEIGHT = 0.5
 _RM3_MIN_SUPPORT = 0.15
+# RM3's final weighted-BM25 pass scores only the first-pass BM25 top-500
+# (via the forward index) instead of every expansion term's full postings
+# list. Fusion nDCG@10/MAP@10 are unchanged to 4 dp at pool>=500 (the
+# omitted docs barely matched the original query); RM3 latency ~5.4 -> ~2.8 ms.
+_RM3_RESCORE_POOL = 500
 
 # Reciprocal-rank fusion of the two feedback rankings (Cormack et al.
 # 2009): score(d) = 1/(c + rank_prf(d)) + w / (c + rank_rm3(d)). c is the
@@ -170,7 +175,7 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         query, depth, k1=_BM25_K1, b=_BM25_B,
         feedback_docs=_RM3_FEEDBACK_DOCS, feedback_terms=_RM3_FEEDBACK_TERMS,
         lambda_orig=_RM3_LAMBDA_ORIG, mu=_RM3_MU, idf_weight=_RM3_IDF_WEIGHT,
-        min_support=_RM3_MIN_SUPPORT,
+        min_support=_RM3_MIN_SUPPORT, rescore_pool=_RM3_RESCORE_POOL,
     )
     if not rm3_ranked:
         return prf_ranked[:k]

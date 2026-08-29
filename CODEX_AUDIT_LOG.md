@@ -175,6 +175,32 @@ Cost: mean query latency 5.4 → **10.2 ms** (rigorous 30× benchmark,
 ### D.6 document-feature LTR — pending
 ### D.7 prf2 feedback-drift hybrid — pending
 
-## E. Query-latency profile  — pending (fusion pushed 5.4 → 10.2 ms; recover it)
+## E. Query-latency profile
+
+Rigorous warm-cache 30× benchmark (`scripts/codex_benchmark.py`, shuffled
+order per rep, `runs/codex_audit/*_latency_30x.json`), median-repetition-mean:
+
+| config | nDCG@10 | median-rep-mean ms | p95 ms |
+|---|---:|---:|---:|
+| shipped PRF (pre-fusion, commit 4208588) | 0.7314 | 5.40 | 7.11 |
+| + PRF ⊕ RM3 fusion (full RM3) | 0.7427 | 10.23 | 12.47 |
+| **+ RM3 `rescore_pool=500`** (shipped) | **0.7427** | **7.41** | **8.85** |
+
+### E.1 — RM3 pooled final re-score  — **SHIP**
+
+RM3's cost is two full postings scans (first-pass BM25 + expansion-term
+re-score). `rescore_pool=500`: the expansion re-score scores only the
+first-pass BM25 top-500 through the forward index (`weighted_bm25_pool`,
+exact BM25 arithmetic, same tie-break). **The shipped top-10 is
+byte-identical for every dev query** to full-RM3 fusion (per-query nDCG
+diff = 0), so this is a pure latency win: RM3 5.40 → 2.79 ms, fusion
+10.23 → 7.41 ms. The omitted docs barely matched the original query and
+RM3 would not rank them into the top-10.
+
+### E.2 — shared first-pass BM25 — pending (PRF and RM3 both compute the
+identical first-pass BM25 over the original query; a combined C++ entry
+point could save another ~1.5 ms). Deferred: 7.4 ms is already close to
+the pre-fusion 5.4 ms and comfortably fast.
+
 ## F. Build-time profile  — pending
 ## G. Final ship/reject table  — pending

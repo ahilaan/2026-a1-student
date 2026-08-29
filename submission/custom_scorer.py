@@ -84,7 +84,7 @@ def proximity_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, lambda
 def rm3_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 20,
               feedback_terms: int = 50, lambda_orig: float = 0.6, mu: float = 1000.0, temp: float = 1.0,
               rank_weight: bool = False, rank_c: float = 60.0, idf_weight: float = 0.0,
-              min_support: float = 0.0) -> List[Tuple[str, float]]:
+              min_support: float = 0.0, rescore_pool: int = 0) -> List[Tuple[str, float]]:
     """RM3-style weighted relevance feedback (submission/cpp/custom_scorer.cpp
     rm3_score). Builds an actual P(w|R) term distribution from the pseudo-
     relevant set with a Dirichlet document model (including the smoothed
@@ -94,7 +94,7 @@ def rm3_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_doc
     errors are complementary to the heuristic prf_score."""
     _require_index()
     return _INDEX._cpp.rm3_score(query, k, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
-                                 rank_weight, rank_c, idf_weight, min_support)
+                                 rank_weight, rank_c, idf_weight, min_support, rescore_pool)
 
 
 def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 10,

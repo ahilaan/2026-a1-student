@@ -219,7 +219,8 @@ def _rm3_scorer(cpp, p):
     rank_c = float(p.get("rank_c", 60.0))
     idfw = float(p.get("idf_weight", 0.0))
     msup = float(p.get("min_support", 0.0))
-    return lambda q, k: cpp.rm3_score(q, k, k1, b, fd, ft, lo, mu, temp, rank_weight, rank_c, idfw, msup)
+    rpool = int(p.get("rescore_pool", 0))
+    return lambda q, k: cpp.rm3_score(q, k, k1, b, fd, ft, lo, mu, temp, rank_weight, rank_c, idfw, msup, rpool)
 
 
 def _bo1_scorer(cpp, p):

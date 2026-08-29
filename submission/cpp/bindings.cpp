@@ -117,14 +117,14 @@ PYBIND11_MODULE(_core, m) {
         .def("rm3_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,
-                double idf_weight, double min_support) {
+                double idf_weight, double min_support, int rescore_pool) {
                  return rm3_score(idx, query, k, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
-                                  rank_weight, rank_c, idf_weight, min_support);
+                                  rank_weight, rank_c, idf_weight, min_support, rescore_pool);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 20,
              py::arg("feedback_terms") = 50, py::arg("lambda_orig") = 0.6, py::arg("mu") = 1000.0,
              py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
-             py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0)
+             py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0, py::arg("rescore_pool") = 0)
         .def("prf2_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,

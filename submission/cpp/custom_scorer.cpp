@@ -748,6 +748,40 @@ std::vector<std::pair<std::string, double>> weighted_bm25_topk(const InvertedInd
     return top_k_from_scored(scored, index, k);
 }
 
+// Weighted BM25 over a fixed candidate `pool` only: for each pooled doc,
+// walk its forward-index terms once and sum the contributions of the
+// terms present in `weights`. Identical BM25 arithmetic to
+// weighted_bm25_topk (K_d precompute, same tie-break) -- it just never
+// touches a document outside `pool`. O(pool * avg distinct terms/doc)
+// instead of O(sum of weight-term postings).
+std::vector<std::pair<std::string, double>> weighted_bm25_pool(
+        const InvertedIndex& index, const std::unordered_map<std::string, double>& weights,
+        double k1, double b, int k, const std::vector<uint32_t>& pool) {
+    index.ensure_forward_index();
+    const std::vector<double>& Kd = index.bm25_doc_denom(k1, b);
+    const double k1p1 = k1 + 1.0;
+    std::unordered_map<uint32_t, double> widf;  // term_id -> weight * idf
+    widf.reserve(weights.size());
+    for (const auto& kv : weights) {
+        const int64_t id = index.term_id_for(kv.first);
+        if (id < 0) continue;
+        widf[static_cast<uint32_t>(id)] = kv.second * index.term_idf(static_cast<uint32_t>(id));
+    }
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(pool.size());
+    for (uint32_t doc : pool) {
+        double s = 0.0;
+        for (const auto& term_tf : index.forward_terms(doc)) {
+            auto it = widf.find(term_tf.first);
+            if (it == widf.end()) continue;
+            const double tf = static_cast<double>(term_tf.second);
+            s += it->second * (tf * k1p1) / (tf + Kd[doc]);
+        }
+        scored.emplace_back(doc, s);
+    }
+    return top_k_from_scored(scored, index, k);
+}
+
 bool is_all_digits(const std::string& s) {
     return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
@@ -758,7 +792,7 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
                                                         double k1, double b, int feedback_docs, int feedback_terms,
                                                         double lambda_orig, double mu, double temp,
                                                         bool rank_weight, double rank_c,
-                                                        double idf_weight, double min_support) {
+                                                        double idf_weight, double min_support, int rescore_pool) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
@@ -766,7 +800,14 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
     for (auto& t : orig_tokens) ++orig_qtf[t];
     const double total_q = static_cast<double>(orig_tokens.size());
 
-    auto initial = feedback_set(index, orig_qtf, k1, b, feedback_docs);
+    // rescore_pool > 0 (PLAN P11 / latency): the final weighted-BM25 pass
+    // scores only the first-pass BM25 top-`rescore_pool` documents (looked
+    // up through the forward index) instead of walking every expansion
+    // term's whole postings list. Exact BM25 for every pooled doc; only
+    // docs the original query barely matched are omitted, and RM3 would
+    // not rank those highly anyway. Used by the shipped PRF ⊕ RM3 fusion.
+    const int pool_n = rescore_pool > 0 ? std::max(feedback_docs, rescore_pool) : feedback_docs;
+    auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
 
     // No feedback docs -> fall back to plain (unexpanded) weighted BM25.
     std::unordered_map<std::string, double> final_weights;
@@ -774,7 +815,7 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
     if (initial.empty())
         return weighted_bm25_topk(index, final_weights, k1, b, k);
 
-    const int F = static_cast<int>(initial.size());
+    const int F = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
 
     // ---- feedback-doc posterior P(d|q) ----
     std::vector<double> pdq(F);
@@ -878,6 +919,13 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
     const double scale = omass > 1e-12 ? total_q / omass : 1.0;
     for (auto& kv : final_weights) kv.second *= scale;
 
+    if (rescore_pool > 0) {
+        std::vector<uint32_t> pool;
+        const int np = std::min<int>(rescore_pool, static_cast<int>(initial.size()));
+        pool.reserve(np);
+        for (int i = 0; i < np; ++i) pool.push_back(initial[i].first);
+        return weighted_bm25_pool(index, final_weights, k1, b, k, pool);
+    }
     return weighted_bm25_topk(index, final_weights, k1, b, k);
 }
 
