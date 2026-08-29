@@ -2,11 +2,17 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -603,9 +609,10 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
     uint64_t total_tokens = 0;
     std::unordered_map<std::string, uint32_t> local_tf;
     std::unordered_map<std::string, std::vector<uint32_t>> local_positions;
+    StemCache stem_cache;
 
     for (uint32_t doc = 0; doc < N_; ++doc) {
-        std::vector<std::string> tokens = tokenize(texts[doc], cfg_);
+        std::vector<std::string> tokens = tokenize(texts[doc], cfg_, &stem_cache);
         doc_len_[doc] = static_cast<uint32_t>(tokens.size());
         total_tokens += tokens.size();
         if (extract_aliases) scan_acronyms(texts[doc], alias_votes);
@@ -627,6 +634,98 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
     finalize_from_building(building, capture_positions ? &building_positions : nullptr);
 }
 
+namespace {
+// Opt-in build-phase profiler: set SPIDX_BUILD_PROFILE=1 to have
+// build_from_path() print a per-phase wall-time breakdown to stderr.
+// Zero cost (one getenv at construction, a few clock reads) when off,
+// and never affects the built index.
+struct BuildProfiler {
+    using clock = std::chrono::steady_clock;
+    bool on;
+    double read_s = 0, tok_s = 0, accum_s = 0, finalize_s = 0;
+    clock::time_point mark;
+    BuildProfiler() : on(std::getenv("SPIDX_BUILD_PROFILE") != nullptr), mark(clock::now()) {}
+    void tick(double& bucket) {
+        if (!on) return;
+        const auto now = clock::now();
+        bucket += std::chrono::duration<double>(now - mark).count();
+        mark = now;
+    }
+    void reset() { mark = clock::now(); }
+    void report(uint32_t docs, uint64_t tokens, size_t vocab, unsigned nthreads) const {
+        if (!on) return;
+        std::fprintf(stderr,
+                     "[build-profile] docs=%u tokens=%llu vocab=%zu threads=%u\n"
+                     "  file read+split   %.2fs\n  workers (parse+tokenize+stem+accum)  %.2fs\n"
+                     "  shard merge       %.2fs\n  finalize          %.2fs\n  TOTAL             %.2fs\n",
+                     docs, static_cast<unsigned long long>(tokens), vocab, nthreads, read_s, tok_s, accum_s,
+                     finalize_s, read_s + tok_s + accum_s + finalize_s);
+    }
+};
+}  // namespace
+
+namespace {
+
+// One worker's slice of the corpus. Doc ids inside `building` /
+// `building_positions` are GLOBAL (chunk_start + local offset), so
+// concatenating shards in chunk order yields globally doc-id-ascending
+// posting lists with no sort -- the build is byte-identical regardless of
+// how many threads ran it.
+struct DocShard {
+    std::vector<std::string> external_ids;
+    std::vector<uint32_t> doc_len;
+    uint64_t total_tokens = 0;
+    std::unordered_map<std::string, std::vector<Posting>> building;
+    std::unordered_map<std::string, std::vector<uint32_t>> building_positions;
+    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
+    std::exception_ptr error;
+};
+
+// Process corpus lines [begin, end) (already stripped of blank lines)
+// into `shard`, assigning doc id chunk_start+i to lines[begin+i].
+void build_shard(const std::vector<std::string>& lines, size_t begin, size_t end, uint32_t chunk_start,
+                  const AnalyzerConfig& cfg, bool capture_positions, bool extract_aliases, DocShard& shard) {
+    try {
+        StemCache stem_cache;
+        std::unordered_map<std::string, uint32_t> local_tf;
+        std::unordered_map<std::string, std::vector<uint32_t>> local_positions;
+        shard.external_ids.reserve(end - begin);
+        shard.doc_len.reserve(end - begin);
+        for (size_t li = begin; li < end; ++li) {
+            const std::string& line = lines[li];
+            size_t id_val_pos = find_field_value_start(line, "doc_id");
+            size_t text_val_pos = find_field_value_start(line, "text");
+            if (id_val_pos == std::string::npos || text_val_pos == std::string::npos)
+                throw std::runtime_error("InvertedIndex::build_from_path: malformed corpus line "
+                                          "(expected {\"doc_id\": ..., \"text\": ...}): " + line);
+            size_t p = id_val_pos;
+            shard.external_ids.push_back(parse_json_string(line, p));
+            p = text_val_pos;
+            std::string text = parse_json_string(line, p);
+
+            std::vector<std::string> tokens = tokenize(text, cfg, &stem_cache);
+            shard.doc_len.push_back(static_cast<uint32_t>(tokens.size()));
+            shard.total_tokens += tokens.size();
+            if (extract_aliases) scan_acronyms(text, shard.alias_votes);
+
+            accumulate_document(tokens, local_tf, capture_positions ? &local_positions : nullptr);
+            const uint32_t doc = chunk_start + static_cast<uint32_t>(li - begin);
+            for (auto& kv : local_tf) {
+                shard.building[kv.first].push_back(Posting{doc, kv.second});
+                if (capture_positions) {
+                    auto& dst = shard.building_positions[kv.first];
+                    auto& src = local_positions[kv.first];
+                    dst.insert(dst.end(), src.begin(), src.end());
+                }
+            }
+        }
+    } catch (...) {
+        shard.error = std::current_exception();
+    }
+}
+
+}  // namespace
+
 void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
                                      bool capture_positions, bool emit_compounds, bool drop_compound_digits,
                                      bool extract_aliases, uint32_t alias_min_support) {
@@ -634,65 +733,114 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
     cfg_.stem = stem;
     cfg_.emit_compounds = emit_compounds;
     cfg_.drop_compound_digits = drop_compound_digits;
-    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
+    BuildProfiler prof;
 
-    std::ifstream f(corpus_path);
-    if (!f) throw std::runtime_error("InvertedIndex::build_from_path: cannot open " + corpus_path);
+    // Slurp the whole corpus in one read and split on '\n' by hand -- much
+    // faster than std::getline's per-line sentry/locale work -- so the
+    // CPU-bound per-document work (JSON parse + tokenize + stem +
+    // accumulate, ~90% of build time) can be split across a fixed pool of
+    // worker threads over disjoint, contiguous doc-id ranges.
+    std::string buf;
+    {
+        std::ifstream f(corpus_path, std::ios::binary);
+        if (!f) throw std::runtime_error("InvertedIndex::build_from_path: cannot open " + corpus_path);
+        f.seekg(0, std::ios::end);
+        const std::streamoff sz = f.tellg();
+        if (sz < 0) throw std::runtime_error("InvertedIndex::build_from_path: cannot size " + corpus_path);
+        f.seekg(0, std::ios::beg);
+        buf.resize(static_cast<size_t>(sz));
+        if (sz > 0 && !f.read(&buf[0], sz))
+            throw std::runtime_error("InvertedIndex::build_from_path: short read on " + corpus_path);
+    }
+    std::vector<std::string> lines;
+    lines.reserve(buf.size() / 512 + 16);
+    for (size_t start = 0; start < buf.size();) {
+        size_t nl = buf.find('\n', start);
+        if (nl == std::string::npos) nl = buf.size();
+        size_t end = nl;
+        if (end > start && buf[end - 1] == '\r') --end;  // tolerate CRLF
+        bool all_ws = true;
+        for (size_t i = start; i < end; ++i)
+            if (!std::isspace(static_cast<unsigned char>(buf[i]))) { all_ws = false; break; }
+        if (!all_ws) lines.emplace_back(buf, start, end - start);
+        start = nl + 1;
+    }
+    std::string().swap(buf);
+    prof.tick(prof.read_s);
 
-    std::unordered_map<std::string, std::vector<Posting>> building;
-    std::unordered_map<std::string, std::vector<uint32_t>> building_positions;
+    const size_t D = lines.size();
+    unsigned nthreads = 1;
+    if (const char* env = std::getenv("SPIDX_BUILD_THREADS")) {
+        const int v = std::atoi(env);
+        if (v > 0) nthreads = static_cast<unsigned>(v);
+    } else {
+        const unsigned hc = std::thread::hardware_concurrency();
+        nthreads = std::max(1u, std::min(4u, hc == 0 ? 1u : hc));
+    }
+    if (D < 2000) nthreads = 1;  // threading overhead not worth it for tiny corpora
+    if (nthreads > D) nthreads = std::max<size_t>(1, D);
+
+    std::vector<DocShard> shards(nthreads);
+    std::vector<size_t> bound(nthreads + 1, 0);
+    for (unsigned t = 0; t < nthreads; ++t) bound[t + 1] = D * (t + 1) / nthreads;
+
+    if (nthreads == 1) {
+        build_shard(lines, 0, D, 0, cfg_, capture_positions, extract_aliases, shards[0]);
+    } else {
+        std::vector<std::thread> pool;
+        pool.reserve(nthreads);
+        for (unsigned t = 0; t < nthreads; ++t)
+            pool.emplace_back(build_shard, std::cref(lines), bound[t], bound[t + 1],
+                              static_cast<uint32_t>(bound[t]), std::cref(cfg_), capture_positions,
+                              extract_aliases, std::ref(shards[t]));
+        for (auto& th : pool) th.join();
+    }
+    for (auto& sh : shards)
+        if (sh.error) std::rethrow_exception(sh.error);
+    prof.tick(prof.tok_s);
+
+    // ---- deterministic merge, in chunk order ----
     std::vector<std::string> external_ids;
     std::vector<uint32_t> doc_len;
-    std::unordered_map<std::string, uint32_t> local_tf;
-    std::unordered_map<std::string, std::vector<uint32_t>> local_positions;
+    std::unordered_map<std::string, std::vector<Posting>> building;
+    std::unordered_map<std::string, std::vector<uint32_t>> building_positions;
+    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
+    external_ids.reserve(D);
+    doc_len.reserve(D);
     uint64_t total_tokens = 0;
-    uint32_t doc = 0;
-
-    std::string line;
-    while (std::getline(f, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();  // tolerate CRLF
-        bool all_ws = true;
-        for (char c : line) {
-            if (!std::isspace(static_cast<unsigned char>(c))) { all_ws = false; break; }
+    for (auto& sh : shards) {
+        for (auto& id : sh.external_ids) external_ids.push_back(std::move(id));
+        doc_len.insert(doc_len.end(), sh.doc_len.begin(), sh.doc_len.end());
+        total_tokens += sh.total_tokens;
+        for (auto& kv : sh.building) {
+            auto& dst = building[kv.first];
+            if (dst.empty()) dst = std::move(kv.second);
+            else dst.insert(dst.end(), std::make_move_iterator(kv.second.begin()),
+                            std::make_move_iterator(kv.second.end()));
         }
-        if (all_ws) continue;
-
-        size_t id_val_pos = find_field_value_start(line, "doc_id");
-        size_t text_val_pos = find_field_value_start(line, "text");
-        if (id_val_pos == std::string::npos || text_val_pos == std::string::npos)
-            throw std::runtime_error("InvertedIndex::build_from_path: malformed corpus line "
-                                      "(expected {\"doc_id\": ..., \"text\": ...}): " + line);
-
-        size_t p = id_val_pos;
-        external_ids.push_back(parse_json_string(line, p));
-        p = text_val_pos;
-        std::string text = parse_json_string(line, p);
-
-        std::vector<std::string> tokens = tokenize(text, cfg_);
-        doc_len.push_back(static_cast<uint32_t>(tokens.size()));
-        total_tokens += tokens.size();
-        if (extract_aliases) scan_acronyms(text, alias_votes);
-
-        accumulate_document(tokens, local_tf, capture_positions ? &local_positions : nullptr);
-
-        for (auto& kv : local_tf) {
-            building[kv.first].push_back(Posting{doc, kv.second});
-            if (capture_positions) {
+        if (capture_positions) {
+            for (auto& kv : sh.building_positions) {
                 auto& dst = building_positions[kv.first];
-                auto& src = local_positions[kv.first];
-                dst.insert(dst.end(), src.begin(), src.end());
+                dst.insert(dst.end(), std::make_move_iterator(kv.second.begin()),
+                           std::make_move_iterator(kv.second.end()));
             }
         }
-
-        ++doc;
+        if (extract_aliases) {
+            for (auto& akv : sh.alias_votes)
+                for (auto& pkv : akv.second) alias_votes[akv.first][pkv.first] += pkv.second;
+        }
     }
+    prof.tick(prof.accum_s);
 
-    N_ = doc;
+    N_ = static_cast<uint32_t>(D);
     external_ids_ = std::move(external_ids);
     doc_len_ = std::move(doc_len);
     total_tokens_ = total_tokens;
+    prof.reset();
     finalize_from_building(building, capture_positions ? &building_positions : nullptr);
     if (extract_aliases) finalize_aliases(alias_votes, alias_min_support);
+    prof.tick(prof.finalize_s);
+    prof.report(N_, total_tokens_, terms_.size(), nthreads);
 }
 
 uint32_t InvertedIndex::document_frequency(const std::string& term) const {

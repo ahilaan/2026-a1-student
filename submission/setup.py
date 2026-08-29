@@ -18,8 +18,16 @@ the extension name below are relative to *this* file's location for
 that reason: "cpp/..." and "_core", not "submission/cpp/..." and
 "submission._core".
 """
+import platform
+
 from pybind11.setup_helpers import Pybind11Extension, build_ext
 from setuptools import setup
+
+# index.cpp's build_from_path() runs its per-document tokenize/stem/
+# accumulate work on a small fixed pool of std::thread workers. On
+# Linux/macOS that needs -pthread at compile and link; MSVC gets threads
+# from the standard library with no extra flag.
+_thread_args = [] if platform.system() == "Windows" else ["-pthread"]
 
 ext_modules = [
     Pybind11Extension(
@@ -35,6 +43,8 @@ ext_modules = [
             "cpp/custom_scorer.cpp",
         ]),
         cxx_std=17,
+        extra_compile_args=list(_thread_args),
+        extra_link_args=list(_thread_args),
     ),
 ]
 

@@ -57,14 +57,34 @@ bool is_short_number(const std::string& s) {
 constexpr size_t kMaxCompoundLen = 40;
 
 // Emit a segment as an ordinary analyzed token (stopword filter + stem).
-void emit_segment(std::vector<std::string>& tokens, const std::string& seg, const AnalyzerConfig& cfg) {
+void emit_segment(std::vector<std::string>& tokens, const std::string& seg, const AnalyzerConfig& cfg,
+                   StemCache* stem_cache) {
     if (cfg.remove_stopwords && is_stopword(seg)) return;
-    tokens.push_back(cfg.stem ? porter_stem(seg) : seg);
+    if (!cfg.stem) {
+        tokens.push_back(seg);
+        return;
+    }
+    if (stem_cache != nullptr) {
+        auto it = stem_cache->find(seg);
+        if (it != stem_cache->end()) {
+            tokens.push_back(it->second);
+            return;
+        }
+        std::string stemmed = porter_stem(seg);
+        tokens.push_back(stemmed);
+        stem_cache->emplace(seg, std::move(stemmed));
+        return;
+    }
+    tokens.push_back(porter_stem(seg));
 }
 
 }  // namespace
 
 std::vector<std::string> tokenize(const std::string& text, const AnalyzerConfig& cfg) {
+    return tokenize(text, cfg, nullptr);
+}
+
+std::vector<std::string> tokenize(const std::string& text, const AnalyzerConfig& cfg, StemCache* stem_cache) {
     std::vector<std::string> tokens;
 
     if (!cfg.emit_compounds) {
@@ -73,7 +93,7 @@ std::vector<std::string> tokenize(const std::string& text, const AnalyzerConfig&
         current.reserve(16);
         auto flush = [&]() {
             if (!current.empty()) {
-                emit_segment(tokens, current, cfg);
+                emit_segment(tokens, current, cfg, stem_cache);
                 current.clear();
             }
         };
@@ -138,7 +158,7 @@ std::vector<std::string> tokenize(const std::string& text, const AnalyzerConfig&
 
     for (size_t i = 0; i < seg.size(); ++i) {
         if (cfg.drop_compound_digits && in_compound[i] && is_short_number(seg[i])) continue;
-        emit_segment(tokens, seg[i], cfg);
+        emit_segment(tokens, seg[i], cfg, stem_cache);
     }
 
     size_t i = 0;
