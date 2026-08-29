@@ -163,6 +163,26 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
                                                         bool rank_weight, double rank_c, bool tf_in_doc,
                                                         int weight_mode);
 
+// Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
+// reranker over a BM25 top-`pool` candidate set (absent query terms
+// contribute a per-doc constant through smoothing, so QLD only makes
+// sense on a pool, not as a whole-corpus accumulator):
+//   score(d,q) = sum_t qtf(t) * log( (tf(t,d) + mu*P(t|C)) / (dl(d)+mu) )
+std::vector<std::pair<std::string, double>> qld_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, double mu, int pool);
+
+// DPH -- parameter-free DFR model (Amati; hypergeometric DFR with Popper
+// normalisation), reranker over the BM25 top-`pool` set. Per query term
+// present in d with frequency f, document length dl, collection frequency
+// F, N docs, average length avgdl:
+//   norm  = (1 - f/dl)^2 / (f + 1)
+//   w     = norm * ( f*log2( (f*avgdl/dl) * (N/F) )
+//                    + 0.5*log2( 2*pi*f*(1 - f/dl) ) )
+// summed (times qtf) over query terms. Implemented from the published
+// formula; no Terrier source consulted.
+std::vector<std::pair<std::string, double>> dph_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int pool);
+
 // DFR Bo1 (Bose-Einstein 1) query expansion (Amati, "Probability models
 // for information retrieval based on divergence from randomness", 2003;
 // PLAN P1 §6.3). For each candidate term in the pseudo-relevant set:

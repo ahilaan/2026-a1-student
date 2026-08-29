@@ -50,10 +50,13 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 1b | 2026-08-29 | P1 | rm3_sweep_rsj (RM3 + IDF-lift + support gate) | 0.7102 | −0.0212 | −0.0518 | 0.04 | 32.23 | REJECT (IDF-lift + gate close the gap but still lose) | no |
 | 1c | 2026-08-29 | P1 | rm3_sweep_bo1 (DFR Bo1) | 0.6624 | −0.0690 | −0.0993 | 0.00 | 32.23 | REJECT (below plain BM25) | no |
 | 1d | 2026-08-29 | P1 | prf2_sweep_coarse (heuristic + rank-wt doc support + within-doc tf) | 0.7395 | +0.0082 | −0.0122* | 0.28* | 32.23 | investigating (fine sweep + tight CV pending) | maybe |
-| 1e | 2026-08-29 | P1 | prf2_sweep_fine (F60 M30-35 w0.15-0.22 sup0.2 rankwt tfdmp) | 0.7411 | +0.0098 | −0.0091 | 0.44 | 32.23 | MEDIUM-WEAK (full-dev + MAP both up, held-out ~neutral) | pending |
+| 1e | 2026-08-29 | P1 | prf2_sweep_fine (F60 M30-35 w0.15-0.22 sup0.2 rankwt tfdmp) | 0.7411 | +0.0098 | +0.0005 | 0.60 | 32.23 | WEAK — narrow peak (sf 0.2→0.25 halves gain, →0.3 negative); topic 28 −0.38 | NO (keep for ensemble) |
 | 3a | 2026-08-29 | P3 | postings.bin v3 block codec (bit-packed gaps + implicit tf=1) | 0.7314 | +0.0000 | — | — | 21.77 | quality-invariant (rankings byte-identical) | **SHIP** |
 | 3b | 2026-08-29 | P3 | docids fixed-width detect + doclen bit-pack | 0.7314 | +0.0000 | — | — | 20.60 | quality-invariant | **SHIP** |
 | 3c | 2026-08-29 | P3 | terms.bin sorted + front-coded + varint df | 0.7314 | +0.0000 | — | — | **19.05** | quality-invariant (rankings byte-identical) | **SHIP** |
+| 5a | 2026-08-29 | P5 | qld_score (Dirichlet QL reranker, pool 300) | 0.5275 | −0.2039 | — | — | 19.05 | REJECT (reranking BM25 pool collapses it) | no |
+| 5b | 2026-08-29 | P5 | dph_score (parameter-free DFR reranker) | 0.6332 | −0.0982 | — | — | 19.05 | REJECT (below plain BM25) | no |
+| 5c | 2026-08-29 | P5 | RRF fusion prf ⊕ {bm25, dph, qld} various weights | ≤0.7256 | ≤−0.0058 | — | — | 19.05 | REJECT (every mix drags PRF down — same as the old BM25/VSM fusion) | no |
 
 ---
 
@@ -84,16 +87,23 @@ a support threshold is hard to beat with a pure probability model here.
 Adding an IDF exponent + support gate to RM3 closes most of the gap
 (0.694 → 0.710) but still does not clear 0.7314.
 
-The live candidate is **`prf2`**: keeping the heuristic's selection but
-(a) weighting each feedback doc's vote by `1/(rank_c+rank)` instead of a
-flat count, and (b) damping it by `1+ln tf(w,d)` — i.e. exactly the two
-deficiencies the plan §6 calls out. Fine-sweep best `F=60, M=35, w=0.15,
-rank_c=20, support_frac=0.2, rank_weight, tf_in_doc, flat weights` →
-full-dev **0.7411 / MAP 0.0192** (both up). Neighbourhood nested CV is
-~neutral (mean dNDCG −0.009, pos-frac 0.44) — the 50-topic dev set is too
-noisy at nDCG@10 granularity to confirm a +0.01 gain, exactly as with the
-original PRF tuning ("no clear effect", cv_std 0.072). Deferred: revisit
-as an ensemble member / after P12 makes re-sweeps cheap. Not shipped yet.
+`prf2` (heuristic selection + `1/(rank_c+rank)` feedback-doc weighting +
+`1+ln tf(w,d)` damping — the two deficiencies plan §6 calls out) peaks at
+full-dev **0.7411 / MAP 0.0192** with `F=60, M=35, w=0.15, rank_c=20,
+support_frac=0.2, rank_weight, tf_in_doc, flat weights`. On a tight 3-config
+neighbourhood CV it's mildly positive (mean dNDCG +0.0005, median +0.004,
+pos-frac 0.60, bootstrap P(Δ>0)=0.76), evidence class MEDIUM. **But the
+peak is narrow** — `support_frac` 0.2→0.25 halves the gain (+0.0098 →
++0.0024), →0.3 turns it negative (−0.0185); `M` 35→30 kills it. And topic
+28 ("hydroxychloroquine value") regresses −0.38. Classic PRF whack-a-mole
+(it fixes topic 35, the original PRF's worst, from −0.30 to +0.27).
+
+**P1 verdict: not shipping.** The pseudo-relevance-feedback ceiling on this
+dev set is close to where the existing heuristic already sits — the plan's
+hoped-for "largest quality lever" isn't there on TREC-COVID. `prf2` stays
+in the codebase as a candidate ensemble member for P14. Next quality work
+targets *orthogonal* signals (P5 QLD/DFR, P4 lead) rather than more
+expansion tuning.
 
 ### P3 — persisted-index compression  ⏳ in progress
 
@@ -136,4 +146,23 @@ build 20→18 s, load 0.87→0.71 s, query 6.0→4.6 ms. Per the 29-Aug
 leaderboard model ≈ **+0.024 leaderboard ≈ +0.034 nDCG-equivalent**.
 postings.bin is now 86.6% of the index — the only place left worth
 attacking (PForDelta / tighter tf coding) if more headroom is needed.
+
+### P5 — alternative lexical models (QLD / DPH / fusion)  ❌ rejected
+
+`qld_score` (Dirichlet query-likelihood, reranker over BM25 top-300) and
+`dph_score` (parameter-free DFR, same) both score *below plain BM25* as
+standalone rerankers (0.53 / 0.63), and every RRF fusion of the shipped
+PRF with BM25 / DPH / QLD comes in under the pure-PRF 0.7314 — the signals
+are too correlated and each partner is individually weaker, exactly the
+failure mode that sank the earlier BM25/VSM fusion. Code kept
+(`qld_score`, `dph_score` bound) as possible LTR features only.
+
+**Combined P1 + P5 finding:** two of the plan's biggest proposed quality
+levers (stronger feedback; alternative lexical models + fusion) do not
+clear the existing heuristic PRF on this 50-topic dev set. The classical
+nDCG@10 ceiling here looks close to 0.7314. Remaining upside is
+concentrated in (a) the size/efficiency components — largely banked by P3
+— and (b) genuinely orthogonal signals not yet tried: P7 compound-aware
+analyzer (real COVID-19 / SARS-CoV-2 tokenisation mismatch), and
+latency work (P11/P12) for the efficiency modifier.
 

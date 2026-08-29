@@ -5,6 +5,8 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include "bm25.h"
 #include "vsm.h"
@@ -735,6 +737,110 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
         final_weights[index.term_for_id(c.first)] = w;
     }
     return weighted_bm25_topk(index, final_weights, k1, b, k);
+}
+
+namespace {
+
+// Analyzed query as (term_id, qtf) pairs, dropping OOV terms.
+std::vector<std::pair<uint32_t, uint32_t>> query_term_ids(const InvertedIndex& index, const std::string& query) {
+    std::unordered_map<uint32_t, uint32_t> qtf;
+    for (const auto& tok : index.analyze(query)) {
+        int64_t id = index.term_id_for(tok);
+        if (id >= 0) ++qtf[static_cast<uint32_t>(id)];
+    }
+    return {qtf.begin(), qtf.end()};
+}
+
+// BM25 top-`pool` internal doc ids (score-descending) as a candidate set
+// for the rerankers below -- reuses feedback_set()'s internal-id BM25 so
+// there is no external<->internal round trip.
+std::vector<uint32_t> bm25_pool(const InvertedIndex& index, const std::string& query, double k1, double b, int pool) {
+    std::unordered_map<std::string, uint32_t> qtf;
+    for (const auto& tok : index.analyze(query)) ++qtf[tok];
+    auto ranked = feedback_set(index, qtf, k1, b, pool);
+    std::vector<uint32_t> ids;
+    ids.reserve(ranked.size());
+    for (auto& ds : ranked) ids.push_back(ds.first);
+    return ids;
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, double>> qld_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, double mu, int pool) {
+    if (k <= 0) return {};
+    auto qterms = query_term_ids(index, query);
+    if (qterms.empty()) return {};
+    index.ensure_forward_index();
+    auto cand = bm25_pool(index, query, k1, b, std::max(pool, k));
+    if (cand.empty()) return {};
+
+    const double C = static_cast<double>(index.total_tokens());
+    // P(t|C) per query term
+    std::vector<double> pc(qterms.size());
+    double qsum = 0.0;
+    for (size_t i = 0; i < qterms.size(); ++i) {
+        pc[i] = static_cast<double>(index.term_ctf(qterms[i].first)) / C;
+        qsum += qterms[i].second;
+    }
+
+    std::unordered_map<uint32_t, uint32_t> qidx;
+    for (size_t i = 0; i < qterms.size(); ++i) qidx[qterms[i].first] = static_cast<uint32_t>(i);
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(cand.size());
+    for (uint32_t doc : cand) {
+        const double dl = static_cast<double>(index.doc_length(doc));
+        std::vector<double> tf(qterms.size(), 0.0);
+        for (auto& tt : index.forward_terms(doc)) {
+            auto it = qidx.find(tt.first);
+            if (it != qidx.end()) tf[it->second] = static_cast<double>(tt.second);
+        }
+        double s = 0.0;
+        for (size_t i = 0; i < qterms.size(); ++i)
+            s += qterms[i].second * std::log((tf[i] + mu * pc[i]) / (dl + mu));
+        scored.emplace_back(doc, s);
+    }
+    return top_k_from_scored(scored, index, k);
+}
+
+std::vector<std::pair<std::string, double>> dph_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int pool) {
+    if (k <= 0) return {};
+    auto qterms = query_term_ids(index, query);
+    if (qterms.empty()) return {};
+    index.ensure_forward_index();
+    auto cand = bm25_pool(index, query, k1, b, std::max(pool, k));
+    if (cand.empty()) return {};
+
+    const double N = static_cast<double>(index.num_docs());
+    const double avgdl = index.avgdl();
+
+    std::unordered_map<uint32_t, uint32_t> qidx;
+    for (size_t i = 0; i < qterms.size(); ++i) qidx[qterms[i].first] = static_cast<uint32_t>(i);
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(cand.size());
+    for (uint32_t doc : cand) {
+        const double dl = static_cast<double>(index.doc_length(doc));
+        std::vector<double> tf(qterms.size(), 0.0);
+        for (auto& tt : index.forward_terms(doc)) {
+            auto it = qidx.find(tt.first);
+            if (it != qidx.end()) tf[it->second] = static_cast<double>(tt.second);
+        }
+        double s = 0.0;
+        for (size_t i = 0; i < qterms.size(); ++i) {
+            const double f = tf[i];
+            if (f <= 0.0) continue;
+            const double F = static_cast<double>(index.term_ctf(qterms[i].first));
+            const double norm = (1.0 - f / dl) * (1.0 - f / dl) / (f + 1.0);
+            const double inner = f * std::log2((f * avgdl / dl) * (N / F)) +
+                                 0.5 * std::log2(2.0 * M_PI * f * (1.0 - f / dl));
+            s += qterms[i].second * norm * inner;
+        }
+        scored.emplace_back(doc, s);
+    }
+    return top_k_from_scored(scored, index, k);
 }
 
 std::vector<std::pair<std::string, double>> bo1_score(const InvertedIndex& index, const std::string& query, int k,

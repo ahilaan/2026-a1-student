@@ -132,6 +132,17 @@ PYBIND11_MODULE(_core, m) {
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
              py::arg("feedback_terms") = 20, py::arg("expansion_weight") = 0.4)
+        .def("qld_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double mu, int pool) {
+                 return qld_score(idx, query, k, k1, b, mu, pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("mu") = 1500.0,
+             py::arg("pool") = 300)
+        .def("dph_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int pool) {
+                 return dph_score(idx, query, k, k1, b, pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("pool") = 300)
         .def("ensure_term_ids", &InvertedIndex::ensure_term_ids,
              "Force construction of the numeric term-id + CTF/IDF arrays the weighted feedback "
              "models need (otherwise lazy on first rm3_score/bo1_score call).")

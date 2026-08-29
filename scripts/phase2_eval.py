@@ -162,6 +162,14 @@ def make_scorer(cpp, name: str, params: dict) -> Callable[[str, int], List[Tuple
         return _bo1_scorer(cpp, p)
     if name == "prf2":
         return _prf2_scorer(cpp, p)
+    if name == "qld":
+        k1 = p.get("k1", SHIP["k1"]); b = p.get("b", SHIP["b"])
+        mu = float(p.get("mu", 1500.0)); pool = int(p.get("pool", 300))
+        return lambda q, k: cpp.qld_score(q, k, k1, b, mu, pool)
+    if name == "dph":
+        k1 = p.get("k1", SHIP["k1"]); b = p.get("b", SHIP["b"])
+        pool = int(p.get("pool", 300))
+        return lambda q, k: cpp.dph_score(q, k, k1, b, pool)
     raise ValueError(f"unknown scorer {name!r}")
 
 
