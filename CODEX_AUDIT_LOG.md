@@ -502,3 +502,41 @@ not shippable. Confirms the audit's G-table conclusion: **the 2-arm
 fusion is the operating point; a third signal or a richer expansion does
 not clear it on this 50-topic set.** `feedback_lab_score` stays in the
 tree (opt-in, zero cost when unused) for the report ablation.
+
+## K. Post-audit endgame — compression to 15–15.5 MB: NOT REACHABLE
+
+Target: 16.89 MB → 15–15.5 MB via "exact-cost hybrid Elias–Fano/PFor
+selection, adaptive block sizes, tighter TF/exception coding." Ran an
+offline headroom simulator (`scripts/codex_compression_sim.py`): decode
+every term's doc-id list from the saved v5 index, then price every
+proposed codec **without changing the format**.
+
+postings.bin = 14.80 MB = 87.6% of the index (docids 0.90, terms 0.99,
+doclen 0.20). 12.18 M postings; 79.8% of them in the 1929 densest terms.
+
+| component | current | information-theoretic floor | headroom |
+|---|---:|---:|---:|
+| doc-id gaps (PForDelta blk128) | 11.92 MB | Elias–Fano ~11.66 MB | **0.26 MB** |
+| … + best-of(PFor,EF) + df-adaptive blocks (256/512) | | 11.56 MB | **0.37 MB** |
+| tf "is > 1" flags (per-block mask/sparse) | 1.378 MB | binary entropy H(0.726) 1.290 MB | **0.088 MB** |
+| tf exception values (fixed-width `tf−2`) | 1.310 MB | `tf−2` distribution entropy 0.876 MB | 0.43 MB (needs a Golomb/γ code) |
+| tf-width bytes | 0.156 MB | (fewer with bigger blocks) | ~0.05 MB |
+
+**Best case, stacking every lever: 16.89 − 0.37 − 0.09 − 0.43 − 0.05 ≈
+15.95 MB — still above the 15.5 MB target.** And the two largest pieces
+(EF/PFor hybrid + a variable-length tf-value code) are precisely the
+"branchy hot decode path" the audit already classified *Not done*, and
+each adds cost to `save()` — the build-time metric §I just cut 64%.
+
+The v5 codec is within **~3 %** of the Elias–Fano entropy floor on doc-id
+gaps and **~6 %** of binary entropy on tf flags; PForDelta's per-block
+cost model (C5) and the per-block mask-vs-sparse choice (C6) are already
+doing the work Elias–Fano would. docids.bin (0.90 MB) is at the
+log₂(36⁸)=41.4-bit floor for 8-char base-36 ids (C3).
+
+Per the workstream's own stop rule — *"Stop if additional compression
+hurts build/query efficiency enough to reduce estimated total leaderboard
+score"* — and the audit's §39 materiality bar (a change under ~300 KB
+does not move the class-relative, bucketed size score), **nothing shipped
+in K.** The index stays at 16,887,659 B, already under the size threshold
+with margin (audit §C / G).
