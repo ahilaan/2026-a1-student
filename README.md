@@ -17,9 +17,12 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   shipped config).
 - **Indexer**: an inverted index built by streaming `corpus.jsonl`
   directly in C++ (no full-corpus materialization in Python), persisted
-  with delta-encoded, varint-packed postings (~69% smaller than a naive
-  fixed-width encoding, verified byte-identical ranking output before/
-  after).
+  in a block-compressed on-disk format (v3): per-block bit-packed doc-id
+  gaps with an implicit `tf = 1` (one bit, not a varint byte, for ~73% of
+  postings), fixed-width-docid detection, bit-packed doc lengths, and a
+  lexicographically-sorted front-coded vocabulary. **19.0 MB on the full
+  dev corpus, down from 32.2 MB (−41%)**, with byte-identical ranking
+  output before/after (`tests/test_compression_equivalence.py`).
 - **Required scorers**: Boolean AND/OR, TF-IDF cosine VSM, and Okapi
   BM25 (tunable `k1`, `b`), each independently correct and tested
   (`tests/test_required_components.py`) regardless of whether the index
@@ -39,11 +42,30 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
 
 On the released dev set (`data/full/`, downloaded via
 `scripts/download_full_corpus.py`): **nDCG@10 = 0.7314, MAP@10 = 0.0181,
-MRR = 0.9525, P@10 = 0.8060**, index size ≈ 30.7MB, mean query latency
-≈ 6ms. (MAP@10's small absolute value is expected, not a bug — every dev
-topic here has 100+ judged-relevant documents, capping the metric's own
-theoretical ceiling at ≈0.027 regardless of ranking quality; see the
-experiment log for the derivation.)
+MRR = 0.9525, P@10 = 0.8060**, index size ≈ 18.2 MB (19,048,949 bytes),
+index build ≈ 17.5 s, mean query latency ≈ 4.2 ms. (MAP@10's small
+absolute value is expected, not a bug — every dev topic here has 100+
+judged-relevant documents, capping the metric's own theoretical ceiling
+at ≈0.027 regardless of ranking quality; see the experiment log for the
+derivation.)
+
+### Phase 2 (competition round)
+
+Phase 2 work is tracked in `PHASE2_EXPERIMENT_LOG.md` (every attempt,
+shipped or rejected, with `runs/phase2/*.json` records) against the plan
+in `PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md`. Summary:
+
+- **Shipped:** the v3 block-compressed index format (32.2 → 19.0 MB,
+  ranking-invariant) and a precomputed per-doc BM25 length term (query
+  ~6 → ~4.2 ms, bit-exact).
+- **Tested and rejected** (all fail to clear the tuned BM25+PRF baseline
+  on the 50-topic dev set): weighted RM3 / DFR Bo1 feedback, an IDF-lifted
+  relevance model, rank-weighted / tf-damped PRF (`prf2` — a narrow
+  unstable +0.0098 peak, kept for a possible ensemble), QLD and DPH
+  rerankers, RRF fusion, feedback-set SimHash deduplication, adaptive PRF
+  gating, a compound-preserving analyzer, and a lead/early-term signal.
+  The scorers and the analyzer option remain in the codebase (all opt-in,
+  zero cost when off) for the report's ablation and the oral defense.
 
 ## Quickstart
 
@@ -117,7 +139,9 @@ Runs the same interface-conformance tests, metrics unit tests, and full
 harness pass CI runs on every push (`.github/workflows/conformance.yml`),
 plus the additional tests this submission adds
 (`tests/test_required_components.py`,
-`tests/test_persistence_robustness.py`) — 44 tests total.
+`tests/test_persistence_robustness.py`,
+`tests/test_compression_equivalence.py`) — 47 tests total (one full-corpus
+equivalence check is opt-in via `PHASE2_FULL_CORPUS_TEST=1`).
 
 ## Where the code lives
 

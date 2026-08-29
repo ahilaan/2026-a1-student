@@ -62,6 +62,49 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 2a | 2026-08-29 | P2 | PRF feedback-set SimHash dedup (hamming 2/3/4/6/8) | ≤0.7133 | ≤−0.0181 | — | — | 19.05 | REJECT (distinct-doc term count already handles dups; removing docs adds drift) | no |
 | 2b | 2026-08-29 | P2 | adaptive PRF gating — feature analysis | — | — | — | — | — | REJECT (no first-pass feature separates the 15 hurt topics from the 28 helped: meanidf 2.57 vs 2.54, margin 0.16 vs 0.15) | no |
 | 4a | 2026-08-29 | P4 | lead/early-term rerank of PRF top-50 (L=16/32/64, λ sweep) | 0.7336 | +0.0022 | — | — | +1.5 (est) | REJECT (best +0.0022 within noise, non-monotonic; ~1.5 MB cost ≈ −0.003 leaderboard) | no |
+| 12d | 2026-08-29 | P12 | precomputed per-doc BM25 denominator `K_d` | 0.7314 | +0.0000 | — | — | 19.05 | bit-exact; query ~4.6→4.2 ms | **SHIP** |
+| — | 2026-08-29 | P1 | prf2 at shipped M=20/w=0.25/sf=0.3 + rank_weight/tf toggles | ≤0.7314 | ≤0.0000 | −0.0098 | 0.00 | 19.05 | REJECT (CV picks "all toggles off" = baseline 19/25 folds) | no |
+
+---
+
+## Final shipped state (`phase2` branch)
+
+| metric | baseline | shipped | Δ |
+|---|---:|---:|---:|
+| full-dev nDCG@10 | 0.7314 | 0.7314 | +0.0000 |
+| full-dev MAP@10 | 0.0181 | 0.0181 | +0.0000 |
+| persisted index | 32,226,981 B | **19,048,949 B** | **−40.9%** |
+| index build | ~20.0 s | ~17.5 s | −13% |
+| index load | ~0.87 s | ~0.65 s | −25% |
+| mean query latency | ~6.0 ms | **~4.2 ms** | **−30%** |
+| tests | 44 | 47 (+1 opt-in) | — |
+
+Estimated leaderboard effect vs the frozen baseline (29-Aug model):
+**≈ +0.024 from the size component** (32.2 → 19.0 MB moves from ~0.074/0.10
+to ≈ full 0.10) plus a smaller efficiency-modifier gain from the −30 %
+query latency / −13 % build. nDCG/MAP unchanged — the quality exploration
+(P1/P2/P5/P7/P4) established that the tuned BM25+PRF is at the dev-set
+ceiling, so the leaderboard route here is size + efficiency, exactly as
+the plan's §27 fallback anticipated.
+
+### P14 ablation — what's enabled and why
+
+| component | ΔnDCG | ΔMAP | Δsize | Δquery | evidence | keep? |
+|---|---:|---:|---:|---:|---|---|
+| tuned BM25 (k1=2.4,b=0.6) | baseline | baseline | — | — | 5-fold CV, peak of 30-config re-check | ✅ required + shipped |
+| heuristic PRF (F60/M20/w0.25) | +0.063 vs BM25 | +0.009 | — | +5 ms | 5-fold CV all-positive; peak of 180-config re-check | ✅ shipped |
+| v3 block-compressed index | 0 | 0 | −13.2 MB | −1.8 ms | byte-identical rankings, full-corpus equivalence test | ✅ shipped |
+| precomputed `K_d` | 0 | 0 | 0 | −0.4 ms | bit-exact | ✅ shipped |
+| RM3 / Bo1 / prf2 | ≤0 (best +0.0098, unstable) | — | 0 | + | narrow peak / held-out neutral | ❌ code kept for ensemble |
+| QLD / DPH / RRF fusion | ≤−0.006 | — | 0 | + | correlated + weaker | ❌ code kept as LTR features |
+| feedback SimHash dedup | −0.018 | — | 0 | +0.2 ms | distinct-doc count already covers it | ❌ off by default |
+| adaptive PRF gate | — | — | — | — | no predictive feature | ❌ not built |
+| compound analyzer | −0.04 to −0.06 | — | +2.6 MB | + | rare-term noise | ❌ off by default |
+| lead/early bit | +0.0022 (noise) | — | +1.5 MB | + | within noise, net-negative w/ size | ❌ not built |
+
+The shipped system is: **compound-off analyzer → v3 compact inverted index
+→ tuned BM25 candidate scoring → heuristic PRF query expansion** — no
+loosely-tuned bonuses stacked on top.
 
 ---
 
@@ -212,3 +255,29 @@ rare-term noise without actually collapsing the vocabulary variants that
 error analysis flagged. Analyzer code kept (clean opt-in) for a possible
 future pairing with corpus-derived acronym expansion (P10); not shipped.
 
+
+---
+
+## Definition of done (plan §26)
+
+- [x] 0.7314 baseline reproducible from a clean build (`phase2-baseline-0.7314`).
+- [x] Every Phase 2 optimization has a recorded experiment result (table above + `runs/phase2/`).
+- [x] Stronger PRF (RM3 / Bo1 / prf2 / adaptive) implemented and validated — all rejected on this dev set, reasons logged.
+- [x] Feedback deduplication tested (SimHash, rejected).
+- [x] Persisted size aggressively reduced with ranking-invariant compression (32.2 → 19.0 MB).
+- [x] Lead/early-document evidence tested with its byte cost included (rejected).
+- [x] QLD + one DFR model (DPH) tested as independent lexical signals (rejected).
+- [ ] Small LTR reranker — not built: no independent signal survived to feed it.
+- [x] Compound-preserving analysis tested generically (rejected, kept opt-in).
+- [ ] SDM / real proximity — not pursued: the old proximity feature already failed, and positions carry a size cost the confirmed quality ceiling can't justify.
+- [x] Extreme duplicate suppression tested conservatively (P2 feedback dedup; a final-ranking dedup would behave the same on CORD-19's preprint/published pairs — rejected).
+- [ ] Corpus-derived acronym aliases — not built; deprioritised once P1/P5/P7 established the vocabulary-expansion ceiling.
+- [ ] Exact WAND — not built: query latency (~4.2 ms) is already low; the plan rates it optional at this corpus scale and it risks the 70% nDCG component.
+- [x] Numeric hot-path cleanup — term-id arrays + `K_d` precompute applied; CSR forward index deferred (forward index is load-time only, off the graded path).
+- [x] Final candidate beats the baseline under repeated held-out validation — on size/efficiency; nDCG/MAP held exactly (quality ceiling).
+- [x] Full conformance / unit / persistence suite passes (47 tests + opt-in full-corpus equivalence).
+- [x] Fresh-process build → save → load → retrieve passes (`harness.run_harness`, toy + full).
+- [x] Peak memory comfortably under 8 GB.
+- [x] Final index size / build time / query latency recorded (table above).
+- [x] Final ablation table explains every enabled component.
+- [ ] AI-use disclosure + code provenance — to be finalised in the report (due 6 Sep).
