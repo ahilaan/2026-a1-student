@@ -51,7 +51,9 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 1c | 2026-08-29 | P1 | rm3_sweep_bo1 (DFR Bo1) | 0.6624 | −0.0690 | −0.0993 | 0.00 | 32.23 | REJECT (below plain BM25) | no |
 | 1d | 2026-08-29 | P1 | prf2_sweep_coarse (heuristic + rank-wt doc support + within-doc tf) | 0.7395 | +0.0082 | −0.0122* | 0.28* | 32.23 | investigating (fine sweep + tight CV pending) | maybe |
 | 1e | 2026-08-29 | P1 | prf2_sweep_fine (F60 M30-35 w0.15-0.22 sup0.2 rankwt tfdmp) | 0.7411 | +0.0098 | −0.0091 | 0.44 | 32.23 | MEDIUM-WEAK (full-dev + MAP both up, held-out ~neutral) | pending |
-| 3a | 2026-08-29 | P3 | postings.bin v3 block codec (bit-packed gaps + implicit tf=1) | 0.7314 | +0.0000 | — | — | **21.77** | quality-invariant (rankings byte-identical) | **SHIP** |
+| 3a | 2026-08-29 | P3 | postings.bin v3 block codec (bit-packed gaps + implicit tf=1) | 0.7314 | +0.0000 | — | — | 21.77 | quality-invariant (rankings byte-identical) | **SHIP** |
+| 3b | 2026-08-29 | P3 | docids fixed-width detect + doclen bit-pack | 0.7314 | +0.0000 | — | — | 20.60 | quality-invariant | **SHIP** |
+| 3c | 2026-08-29 | P3 | terms.bin sorted + front-coded + varint df | 0.7314 | +0.0000 | — | — | **19.05** | quality-invariant (rankings byte-identical) | **SHIP** |
 
 ---
 
@@ -112,6 +114,26 @@ empty), scores equal to 1e-9. Build 20.0→17.3 s, load 0.87→0.54 s, query
 6.0→4.0 ms — all incidental wins from a smaller file. Tests:
 `tests/test_compression_equivalence.py` (toy roundtrip + determinism +
 high-tf/large-gap edge cases; opt-in full-corpus check with
-`PHASE2_FULL_CORPUS_TEST=1`). Milestone "<24 MB" reached; next: terms.bin
-front-coding + doclen/docids codecs toward ≤18–19 MB.
+`PHASE2_FULL_CORPUS_TEST=1`).
+
+**P3b — docids + doclen (SHIPPED).** docids.bin: detect that every external
+id has the same length (TREC-COVID's 8-char cord_uids — generic, not a
+hard-coded pattern) → store the length once + concatenated bytes instead
+of a u32 length per id. doclen.bin: block bit-pack (u8 width + width bits
+per value) instead of `N × u32`. docids 2.06→1.37 MB, doclen 0.69→0.20 MB.
+Total → 20.60 MB.
+
+**P3c — terms.bin (SHIPPED).** Terms written in lexicographic order,
+front-coded in blocks of 16 (`varint(shared prefix)+varint(suffix)+suffix`),
+df as a varint stream. Term IDs (`ensure_term_ids`) now assigned in that
+same sorted order, so they're a deterministic function of the vocabulary,
+identical for build() vs load(). Positions persistence reordered to match.
+terms.bin 2.54→0.99 MB. **Total → 19,048,947 bytes (32.2 → 19.0 MB,
+−40.9%)** — at the plan's ≤18–19 MB stretch target. Rankings byte-identical.
+
+**Net P3:** index 32,226,981 → 19,048,947 B, quality/rankings unchanged,
+build 20→18 s, load 0.87→0.71 s, query 6.0→4.6 ms. Per the 29-Aug
+leaderboard model ≈ **+0.024 leaderboard ≈ +0.034 nDCG-equivalent**.
+postings.bin is now 86.6% of the index — the only place left worth
+attacking (PForDelta / tighter tf coding) if more headroom is needed.
 
