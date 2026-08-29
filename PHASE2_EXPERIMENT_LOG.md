@@ -124,7 +124,43 @@ loosely-tuned bonuses stacked on top.
 - Self-check: shipped `prf` config through the harness reproduces the
   baseline exactly (delta 0, ranking identical).
 
-## Overall quality finding (P1 / P2 / P5 / P7)
+## ⚠️ CONCLUSION REVISED — Codex audit found an RM3 bug (2026-08-30)
+
+The "0.7314 is the dev-set ceiling" conclusion below was reached against a
+**buggy RM3 implementation**. `rm3_score`'s relevance model
+`P(w|R) = Σ_d P(d|q)·P(w|d)` only accumulated the Dirichlet term model
+inside `forward_terms(doc)` — i.e. only for `(w,d)` with `tf(w,d) > 0` —
+silently dropping the smoothed background `μ·P(w|C)/(dl+μ)` from every
+feedback doc where the candidate term is absent. Codex fixed it (factored
+observed + shared background mass; now matches an independent full-nested
+oracle in `tests/test_phase2_math_audit.py`).
+
+**With the fix, RM3 alone rises ~0.694 → ~0.732**, and — crucially —
+**reciprocal-rank fusion of the shipped heuristic PRF with the fixed RM3
+robustly beats the baseline:**
+
+| | nDCG@10 | MAP@10 | P@10 |
+|---|---:|---:|---:|
+| shipped PRF (baseline) | 0.7314 | 0.0181 | 0.806 |
+| **PRF ⊕ RM3 RRF (w=0.6, c=60, depth 100)** | **0.7427** | **0.0192** | **0.824** |
+
+Repeated nested topic CV (5 seeds × 5 folds, single ship config, no grid
+selection): **mean dNDCG@10 +0.0113, median +0.0058, pos-frac 0.76**,
+dMAP +0.0009 pos-frac 0.80, paired-bootstrap P(mean Δ > 0) = 0.85,
+insensitive to RM3 params / fusion weight / fusion method (RRF > z-score >
+near-tie). **SHIPPED** — `submission/retrieve.py`, commit on branch
+`codex-audit`. See `scripts/codex_fusion.py` / `codex_fusion2.py`,
+`CODEX_AUDIT_LOG.md` §D, `runs/codex_audit/fusion*.json`.
+
+The rest of this log's quality conclusions (Bo1, QLD, DPH, SDM, P7, P9,
+P10, LTR-over-model-scores) were re-checked and **stand** — none was
+implementation-broken (QLD/DPH verified against oracles; DPH only had a
+NaN edge case that doesn't touch the corpus result). But "the classical
+ceiling is 0.7314" is **withdrawn**: it is **≥ 0.7427** via PRF⊕RM3.
+
+---
+
+## Overall quality finding (P1 / P2 / P5 / P7) — see the REVISION above
 
 Every quality lever the plan proposed has been implemented and tested
 against the frozen 0.7314 heuristic PRF, and **none of them clears it on

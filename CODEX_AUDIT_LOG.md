@@ -1,0 +1,180 @@
+# Codex Phase-2 Audit + Endgame — Log
+
+Continuation of the interrupted Codex Ultra run. Executes
+`CODEX_PHASE2_AUDIT_AND_ENDGAME.md` against branch `codex-audit`
+(off `4208588`). Every claim in `PHASE2_EXPERIMENT_LOG.md` is treated as a
+hypothesis to reproduce, not ground truth.
+
+Classification codes (README §41): **GENUINE-NEGATIVE** (correctly
+implemented, real negative result) · **BUG-FOUND** · **HYPOTHESIS-MISMATCH**
+(experiment didn't test the intended thing) · **INCONCLUSIVE** ·
+**SHIP** (improvement accepted).
+
+---
+
+## A. Evaluator audit  (README §3 / §38-Q1)  — ✅ PASS
+
+`scripts/codex_evaluator_audit.py` → `runs/codex_audit/evaluator_audit.json`
+(`status = PASS_WITH_LOCAL_HELPER_FINDINGS`).
+
+| check | result |
+|---|---|
+| DCG@10 hand example (`rel [2,0,1]` → 3.5) | exact |
+| nDCG@10 hand example (÷ IDCG of `[2,1,0]`) | exact (0.96394…) |
+| MAP@10 hand example (rank-10 cutoff, ÷ true #rel = 15) | exact (0.11333…) |
+| duplicate-doc defence (`evaluate_run` dedups; harness rejects live) | pass |
+| missing-qrels topic scores 0, not dropped | pass |
+| topic-only 5-fold CV, complete + disjoint, no doc/qrel in split key | pass |
+
+**Findings:**
+1. `harness/metrics.py` nDCG/MAP/fold logic is **correct** — the retrieval
+   experiments can be trusted to have been *scored* right.
+2. `data/full/qrels_dev.txt` contains **2 judgments with relevance −1**
+   (qid 38 / `9hbib8b3`, qid 50 / `svo94kuo`). The harness nDCG gain is
+   `2^rel − 1`, so a −1 doc in the top-10 *subtracts* 0.5 from DCG.
+   Neither appears in the frozen-baseline top-10, so no current impact —
+   but any reranking experiment that promotes one would be penalised.
+3. `harness/leaderboard.py::efficiency_modifier` is **buggy** — its inner
+   `relative_speed` clamps to [−1, 1] *before* the `*2 − 1` remap, so for
+   `ratio ≥ 2` it returns < −0.10 (ratio 3 → −0.20, ratio 5 → −0.30),
+   outside the documented ±0.10. The *fast* side is still correctly
+   capped at +0.10. Implication: **being slower than the class median is
+   punished harder than the docs say; being much faster earns nothing
+   past ≈2× median.** This is grading-harness reference code — not
+   modified. Strategy unchanged: stay comfortably faster than median,
+   don't chase latency past that.
+
+Classification: evaluator **GENUINE** (correct). efficiency helper
+**BUG-FOUND** (harness-side, not ours).
+
+---
+
+## B. Scorer mathematical audit  (README §4–§10 / §38 Q2–Q4)
+
+Independent equation oracles in `tests/test_phase2_math_audit.py` compute
+reference values straight from the published formulas + raw toy-doc
+statistics (no `submission/cpp` helpers). All pass after the fixes below.
+
+### B.1 QLD — ✅ correct as implemented (GENUINE-NEGATIVE)
+
+`qld_score` already sums over **all** query terms including those absent
+from the document (`tf[i] = 0` → contributes `qtf·log(μ·P(t|C)/(dl+μ))`).
+Verified: `test_qld_matches_independent_dirichlet_oracle_including_absent_terms`
+and `…repeated_term_adds_the_absent_term_smoothed_log_probability` — the
+2nd `beta` in `"alpha beta beta"` adds *exactly* the Dirichlet background
+log-prob for a doc that has no `beta`. Uses CTF (not DF), analyzed token
+length, `log` of a positive probability, descending sort. **No bug.**
+QLD's ≈0.53 full-corpus result stands as a genuine negative — pending the
+§5.3 sanity sweep (see D.1).
+
+### B.2 DPH — ⚠️ edge-case BUG-FOUND, fixed
+
+`dph_score` computed `(1−f/dl)²·(f·log2(…) + 0.5·log2(2π·f·(1−f/dl)))`
+literally. At `f == dl` (document is 100% one query term) that is
+`0·(finite + log2(0)) = 0·(−∞) = NaN`, which then poisons the doc's whole
+score. Codex added `if (f >= dl) continue;` — the continuous limit of
+`(1−f/dl)²·log2(1−f/dl)` is 0, so a single-term document contributes
+exactly 0. Verified by `test_dph_single_term_document_uses_finite_boundary_limit`
+(and the repeated-query-term variant) + the full oracle match on the
+4-doc toy collection. On `data/full` no analyzed document is a single
+repeated query term for the tested queries, so **the ≈0.63 corpus result
+is unaffected** — re-confirm in D.2.
+
+### B.3 RM3 — 🐛 BUG-FOUND, fixed (Codex); **conclusion must be re-tested**
+
+The relevance model `P(w|R) = Σ_d P(d|q)·P(w|d)` with Dirichlet
+`P(w|d) = (tf(w,d) + μ·P(w|C)) / (dl(d)+μ)` was accumulated **only inside
+`forward_terms(doc)`** — i.e. only for `(w,d)` pairs with `tf(w,d) > 0`.
+Every feedback document in which `w` is *absent* silently dropped its
+`μ·P(w|C)/(dl+μ)` smoothed contribution. For a candidate term present in
+only a few of `F` feedback docs this omits most of its true `P(w|R)` mass.
+
+Codex's fix factorises:
+`P(w|R) = Σ_d P(d|q)·tf(w,d)/(dl+μ)  +  P(w|C)·Σ_d P(d|q)·μ/(dl+μ)`
+— observed part accumulated per term over forward scans, background part
+`P(w|C)·background_mass` added once per candidate. `O(feedback-doc terms
++ candidates)`, and now matches
+`test_rm3_matches_full_dirichlet_oracle_with_absent_feedback_terms`
+(a deliberately un-factorised full `candidates × feedback-docs` oracle).
+
+**Impact direction:** the fix adds a term ∝ `P(w|C)` to every candidate,
+i.e. it *raises* common terms in the candidate ranking. Whether that helps
+or hurts RM3 on the dev set is an empirical question — the old sweep was
+run against the buggy scorer, so **RM3 must be re-swept** (see D.3).
+
+---
+
+## C. Compression byte accounting  (README §12–§23)
+
+Starting point (commit `4208588`, magic v3): **19,048,950 B**
+(postings 16,491,960 · docids 1,370,661 · terms 989,144 · doclen 197,147
+· meta 35).
+
+Full-marks threshold (29-Aug median 36,476,602 → ½): **≈ 18,238,301 B**.
+Targets: `< 18.238 MB` (min), `≤ 17.0 MB` (preferred), `≤ 16.5 MB` (stretch).
+
+| id | change | postings.bin | total index | Δ | ranking | status |
+|---|---|---:|---:|---:|---|---|
+| C1 | cross-block first-doc deltas (magic v4) | 16,338,297 | **18,895,287** | −153,663 | byte-identical | **SHIP** (Codex, verified) |
+
+`18,895,287 B` — still **657 KB above** the min threshold. C2–C9 pending.
+
+---
+
+## D. Quality re-experiments
+
+### D.3 RM3 re-swept with the background-smoothing fix — **SHIP (fusion)**
+
+Old sweep (buggy scorer): coarse best 0.694, RSJ best 0.710 → "rejected".
+Fixed scorer, same grids (`scripts/phase2_rm3_sweep.py`):
+
+| stage | best full-dev nDCG@10 | grid CV mean dNDCG | pos-frac |
+|---|---:|---:|---:|
+| coarse (F/M/λ/μ/T) | 0.7208 (−0.0106) | −0.018 | 0.44 |
+| RSJ (+ idf_weight + min_support) | 0.7292 (−0.0022) | −0.027 | 0.24 |
+| fine (864 configs) | 0.7317 (+0.0003) | −0.025 | 0.24 |
+
+RM3 **alone** still doesn't beat the shipped PRF (grid-CV negative), but
+it's now *competitive* rather than broken, and its per-topic errors are
+**complementary** — RRF fusion (`scripts/codex_fusion.py`):
+
+| w (RM3 arm; PRF arm = 1.0) | nDCG@10 | MAP@10 |
+|---:|---:|---:|
+| 0.0 | 0.7314 | 0.0181 |
+| 0.5 | 0.7387 | 0.0190 |
+| **0.6** | **0.7427** | **0.0192** |
+| 0.7 | 0.7422 | 0.0191 |
+| 1.0 | 0.7410 | 0.0190 |
+
+`scripts/codex_fusion2.py` — RRF beats z-score and near-tie; result holds
+across 3 RM3 configs and c ∈ {40,60,80}. **Repeated nested topic CV**
+(5 seeds × 5 folds, w chosen on train folds): mean dNDCG **+0.0087**,
+median +0.0052, min-fold −0.042, **pos-frac 0.72**; dMAP +0.0010,
+pos-frac 0.72–0.80. Single ship-config CV (no selection): mean **+0.0113**,
+median +0.0058, pos-frac **0.76**, bootstrap P(Δ>0) **0.85**.
+w=0.6 picked on 24/25 folds.
+
+Per-topic (w=0.6): 23 up / 9 same / 18 down. Biggest gains on mediocre
+topics (16 +0.19, 47 +0.17, 29 +0.15, 9 +0.13, 5 +0.10); biggest losses
+where PRF was already near-perfect (38 −0.21 [PRF was 1.000], 35 −0.10,
+18 −0.10, 37 −0.10). The −1-graded qrels docs are **not** involved.
+
+**SHIPPED** in `submission/retrieve.py`: `retrieve()` = RRF of
+`prf_score`(F60/M20/w0.25) ⊕ `rm3_score`(F50/M15/idf_weight0.5/λ0.5/
+min_support0.15/μ1000), fusion w=0.6, c=60, depth 100, done in Python
+(both arms are C++). Full harness: nDCG@10 **0.7427**, MAP@10 **0.0192**,
+P@10 0.824. 73 tests pass. Classification: **BUG-FOUND → SHIP**.
+
+Cost: mean query latency 5.4 → **10.2 ms** (rigorous 30× benchmark,
+`runs/codex_audit/fusion_latency_30x.json`). Latency optimisation in §E.
+
+### D.1 QLD sanity sweep — pending
+### D.2 DPH re-confirm — pending
+### D.4 SDM feature-scale audit — pending
+### D.5 canonical compound normalization — pending
+### D.6 document-feature LTR — pending
+### D.7 prf2 feedback-drift hybrid — pending
+
+## E. Query-latency profile  — pending (fusion pushed 5.4 → 10.2 ms; recover it)
+## F. Build-time profile  — pending
+## G. Final ship/reject table  — pending

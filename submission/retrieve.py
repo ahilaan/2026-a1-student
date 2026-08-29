@@ -58,11 +58,39 @@ _BM25_B = 0.6
 # held-out topics (range +0.030 to +0.101, mean +0.063, std 0.028 --
 # a paired t-stat of ~5 on 4 df), not just a better full-dev-set number.
 # Full-dev-set nDCG@10 with PRF on top of the tuned BM25 base: 0.7314
-# (+0.0629 / +9.4% over the 0.6685 base). Query latency ~6ms (vs ~1ms for
-# plain BM25) -- still far from a bottleneck. See runs/prf_ablation.json.
+# (+0.0629 / +9.4% over the 0.6685 base). See runs/prf_ablation.json.
 _PRF_FEEDBACK_DOCS = 60
 _PRF_EXPANSION_TERMS = 20
 _PRF_EXPANSION_WEIGHT = 0.25
+
+# Second feedback arm: an RM3-style weighted relevance model (rm3_score).
+# The heuristic prf_score above and this probabilistic model make
+# different mistakes: RM3 recovers topics where prf_score's flat
+# count*IDF term selection drifts, and vice versa. Reciprocal-rank fusion
+# of the two (below) lifts full-dev nDCG@10 0.7314 -> 0.7427 (+0.0113) and
+# MAP@10 0.0181 -> 0.0192, and -- unlike every other Phase-2 quality idea
+# -- it holds up under repeated nested topic CV: mean dNDCG@10 +0.011,
+# median +0.006, positive on 76% of held-out folds (5 seeds x 5 folds),
+# paired-bootstrap P(mean delta > 0) = 0.85, and the result is insensitive
+# to the exact RM3 params and fusion weight. The RM3 relevance model uses
+# an IDF-lifted candidate selection (idf_weight=0.5) and a 15%
+# feedback-doc support gate; params picked on training folds. See
+# scripts/codex_fusion.py / scripts/codex_fusion2.py, CODEX_AUDIT_LOG.md
+# section D.3, and runs/codex_audit/fusion*.json.
+_RM3_FEEDBACK_DOCS = 50
+_RM3_FEEDBACK_TERMS = 15
+_RM3_LAMBDA_ORIG = 0.5
+_RM3_MU = 1000.0
+_RM3_IDF_WEIGHT = 0.5
+_RM3_MIN_SUPPORT = 0.15
+
+# Reciprocal-rank fusion of the two feedback rankings (Cormack et al.
+# 2009): score(d) = 1/(c + rank_prf(d)) + w / (c + rank_rm3(d)). c is the
+# standard stabiliser (60); w=0.6 on the RM3 arm was the CV-selected
+# weight (0.6 chosen on 24/25 folds). Each arm is fused to this depth.
+_FUSION_W = 0.6
+_FUSION_C = 60.0
+_FUSION_DEPTH = 100
 
 _INDEX: Optional[InvertedIndex] = None
 
@@ -93,18 +121,37 @@ def load_index(index_dir: str) -> None:
     bm25.build(_INDEX)
     boolean_vsm.build(_INDEX)
     custom_scorer.build(_INDEX)
-    # prf_score()'s forward index (doc -> terms, needed to inspect
-    # feedback documents) is normally built lazily on first use; force it
-    # here instead, since retrieve() always calls prf_score() now, so the
-    # one-time O(total postings) cost is paid during load_index() (not
-    # timed against the leaderboard) rather than landing on whichever
-    # query happens to run first (which IS timed, as part of mean/max
-    # query latency).
+    # Both feedback scorers need the forward index (doc -> terms, to
+    # inspect feedback documents); rm3_score also needs the term-id / CTF
+    # arrays. Both are normally built lazily on first use — force them here
+    # so the one-time O(total postings) cost is paid during load_index()
+    # (not timed against the leaderboard) rather than landing on whichever
+    # query happens to run first (which IS timed).
     _INDEX._cpp.ensure_forward_index()
+    _INDEX._cpp.ensure_term_ids()
+
+
+def _rrf_fuse(prf_ranked, rm3_ranked, k):
+    """score(d) = 1/(c + rank_prf) + w/(c + rank_rm3); higher = better.
+    Docs missing from one arm just don't get that arm's term. Ties broken
+    by doc_id ascending for determinism."""
+    c, w = _FUSION_C, _FUSION_W
+    fused = {}
+    for rank, (doc_id, _s) in enumerate(prf_ranked, start=1):
+        fused[doc_id] = fused.get(doc_id, 0.0) + 1.0 / (c + rank)
+    for rank, (doc_id, _s) in enumerate(rm3_ranked, start=1):
+        fused[doc_id] = fused.get(doc_id, 0.0) + w / (c + rank)
+    ordered = sorted(fused.items(), key=lambda ds: (-ds[1], ds[0]))
+    return ordered[:k]
 
 
 def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
-    """Return up to k (doc_id, score) pairs for `query`, best first."""
+    """Return up to k (doc_id, score) pairs for `query`, best first.
+
+    Reciprocal-rank fusion of two pseudo-relevance-feedback rankings: the
+    heuristic count*IDF PRF and an RM3-style weighted relevance model.
+    See the module-level comments for the fusion rationale and validation.
+    """
     if _INDEX is None:
         raise RuntimeError(
             "retrieve() called before load_index(); the harness always "
@@ -113,8 +160,18 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
             "processes — before any retrieve() calls. If you're testing "
             "manually, do the same."
         )
-    return custom_scorer.prf_score(
-        query, k, k1=_BM25_K1, b=_BM25_B,
+    depth = max(k, _FUSION_DEPTH)
+    prf_ranked = custom_scorer.prf_score(
+        query, depth, k1=_BM25_K1, b=_BM25_B,
         feedback_docs=_PRF_FEEDBACK_DOCS, expansion_terms=_PRF_EXPANSION_TERMS,
         expansion_weight=_PRF_EXPANSION_WEIGHT,
     )
+    rm3_ranked = custom_scorer.rm3_score(
+        query, depth, k1=_BM25_K1, b=_BM25_B,
+        feedback_docs=_RM3_FEEDBACK_DOCS, feedback_terms=_RM3_FEEDBACK_TERMS,
+        lambda_orig=_RM3_LAMBDA_ORIG, mu=_RM3_MU, idf_weight=_RM3_IDF_WEIGHT,
+        min_support=_RM3_MIN_SUPPORT,
+    )
+    if not rm3_ranked:
+        return prf_ranked[:k]
+    return _rrf_fuse(prf_ranked, rm3_ranked, k)
