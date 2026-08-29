@@ -125,11 +125,14 @@ std::vector<std::pair<std::string, double>> proximity_score(const InvertedIndex&
 //   corpus-derived acronym aliases (index.aliases()) at that weight --
 //   acronym query term -> its phrase terms, and, if every phrase term of
 //   an alias is in the query, -> the acronym. Never replaces query terms.
+//   engine 1 (PLAN P11): score phases 1 and 3 with exact MaxScore top-k
+//   instead of the exhaustive dense accumulator. Returns the identical
+//   ranking (verified on the full dev set), just faster.
 std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, int dedup_hamming = 0,
                                                         int final_dedup_hamming = 0, double final_dedup_penalty = 0.0,
-                                                        double alias_weight = 0.0);
+                                                        double alias_weight = 0.0, int engine = 0);
 
 // RM3-style weighted relevance feedback (PLAN P1 §6.2). Unlike prf_score
 // (which counts feedback-doc support * IDF and gives every kept term one

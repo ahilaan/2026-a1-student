@@ -199,6 +199,12 @@ public:
     // The required bm25.cpp path is deliberately left computing it inline.
     const std::vector<double>& bm25_doc_denom(double k1, double b) const;
 
+    // Per-term exact upper bound on a single BM25 term contribution
+    // (IDF * max over the term's postings of tf*(k1+1)/(tf+K_d)), for
+    // MaxScore/WAND dynamic pruning (PLAN P11). Cached for the last
+    // (k1,b); indexed by term id. Not persisted.
+    const std::vector<double>& bm25_term_ub(double k1, double b) const;
+
 private:
     // VSM document-vector norms (used by doc_norm()). Computed lazily,
     // once, on first use -- NOT unconditionally in build() (that would
@@ -264,6 +270,8 @@ private:
 
     mutable double denom_k1_ = -1.0, denom_b_ = -1.0;
     mutable std::vector<double> bm25_denom_;
+    mutable double ub_k1_ = -1.0, ub_b_ = -1.0;
+    mutable std::vector<double> bm25_ub_;  // by term id
 
     mutable bool term_ids_ready_ = false;
     mutable std::unordered_map<std::string, uint32_t> term_to_id_;

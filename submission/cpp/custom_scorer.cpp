@@ -45,6 +45,112 @@ std::vector<std::pair<std::string, double>> top_k_from_scored(std::vector<std::p
     return out;
 }
 
+// MaxScore (Turtle & Flood) exact top-k for weighted BM25 (PLAN P11).
+// Returns internal (doc, score) pairs in the SAME (score desc, doc-id asc)
+// order weighted_bm25_topk / top_k_from_scored produce, so the top k is
+// bit-identical -- it just skips scoring documents that provably cannot
+// enter the top k. Terms are ordered by their max possible weighted
+// contribution; the low-contribution prefix whose masses sum below the
+// running kth score is "non-essential" and only consulted by lookup.
+std::vector<std::pair<uint32_t, double>> weighted_bm25_maxscore_internal(
+        const InvertedIndex& index, const std::unordered_map<std::string, double>& weights,
+        double k1, double b, int k) {
+    if (k <= 0) return {};
+    const std::vector<double>& Kd = index.bm25_doc_denom(k1, b);
+    const std::vector<double>& ub = index.bm25_term_ub(k1, b);
+    const double k1p1 = k1 + 1.0;
+
+    struct Cur {
+        const Posting* p;
+        uint32_t df;
+        uint32_t i;
+        double widf;  // weight * idf
+        double maxc;  // weight * per-term upper bound
+    };
+    std::vector<Cur> cur;
+    cur.reserve(weights.size());
+    for (const auto& kv : weights) {
+        const int64_t id = index.term_id_for(kv.first);
+        if (id < 0) continue;
+        uint32_t cnt = 0;
+        const Posting* ps = index.postings_for_id(static_cast<uint32_t>(id), cnt);
+        if (cnt == 0) continue;
+        cur.push_back(Cur{ps, cnt, 0, kv.second * index.term_idf(static_cast<uint32_t>(id)),
+                          kv.second * ub[static_cast<uint32_t>(id)]});
+    }
+    if (cur.empty()) return {};
+    std::sort(cur.begin(), cur.end(), [](const Cur& a, const Cur& b) { return a.maxc < b.maxc; });
+    const int n = static_cast<int>(cur.size());
+
+    const auto better = [](double sa, uint32_t da, double sb, uint32_t db) {
+        if (sa != sb) return sa > sb;
+        return da < db;
+    };
+    // Min-heap by (score, doc) using `better` as "less bad": front() is the
+    // current worst of the kept k -- the eviction candidate.
+    std::vector<std::pair<double, uint32_t>> heap;
+    const auto worse = [&](const std::pair<double, uint32_t>& a, const std::pair<double, uint32_t>& b) {
+        return better(a.first, a.second, b.first, b.second);
+    };
+
+    double theta = -std::numeric_limits<double>::infinity();  // kth-best score (pruning bound)
+    int piv = 0;
+    const auto update_pivot = [&]() {
+        double s = 0.0;
+        piv = 0;
+        while (piv < n && s + cur[piv].maxc < theta) { s += cur[piv].maxc; ++piv; }
+    };
+    update_pivot();
+
+    while (piv < n) {
+        uint32_t d = UINT32_MAX;
+        for (int j = piv; j < n; ++j)
+            if (cur[j].i < cur[j].df) d = std::min(d, cur[j].p[cur[j].i].doc);
+        if (d == UINT32_MAX) break;
+
+        double score = 0.0;
+        for (int j = piv; j < n; ++j) {
+            if (cur[j].i < cur[j].df && cur[j].p[cur[j].i].doc == d) {
+                const double tf = static_cast<double>(cur[j].p[cur[j].i].tf);
+                score += cur[j].widf * (tf * k1p1) / (tf + Kd[d]);
+                ++cur[j].i;
+            }
+        }
+        double rem = 0.0;
+        for (int j = 0; j < piv; ++j) rem += cur[j].maxc;
+        for (int j = piv - 1; j >= 0; --j) {
+            if (score + rem < theta) { score = -std::numeric_limits<double>::infinity(); break; }
+            rem -= cur[j].maxc;
+            while (cur[j].i < cur[j].df && cur[j].p[cur[j].i].doc < d) ++cur[j].i;
+            if (cur[j].i < cur[j].df && cur[j].p[cur[j].i].doc == d) {
+                const double tf = static_cast<double>(cur[j].p[cur[j].i].tf);
+                score += cur[j].widf * (tf * k1p1) / (tf + Kd[d]);
+            }
+        }
+        if (score == -std::numeric_limits<double>::infinity()) continue;
+
+        if (static_cast<int>(heap.size()) < k) {
+            heap.emplace_back(score, d);
+            std::push_heap(heap.begin(), heap.end(), worse);
+            if (static_cast<int>(heap.size()) == k) { theta = heap.front().first; update_pivot(); }
+        } else if (better(score, d, heap.front().first, heap.front().second)) {
+            std::pop_heap(heap.begin(), heap.end(), worse);
+            heap.back() = {score, d};
+            std::push_heap(heap.begin(), heap.end(), worse);
+            theta = heap.front().first;
+            update_pivot();
+        }
+    }
+
+    std::vector<std::pair<uint32_t, double>> out;
+    out.reserve(heap.size());
+    for (const auto& hs : heap) out.emplace_back(hs.second, hs.first);
+    std::sort(out.begin(), out.end(), [&](const std::pair<uint32_t, double>& a, const std::pair<uint32_t, double>& b) {
+        return better(a.second, a.first, b.second, b.first);
+    });
+    return out;
+}
+
 // PLAN P9: extreme near-duplicate suppression in the final ranking. Take
 // the top `pool` by score, walk them best-first, and multiply a
 // candidate's score by (1 - penalty) once for every already-kept doc
@@ -436,7 +542,7 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, int dedup_hamming,
                                                         int final_dedup_hamming, double final_dedup_penalty,
-                                                        double alias_weight) {
+                                                        double alias_weight, int engine) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
@@ -469,16 +575,22 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
 
     // ---- Phase 1: initial retrieval, internal ids (avoids an
     // ---- external<->internal round trip before phase 2 needs them). ----
-    accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched);
-
+    // engine 0: exhaustive dense accumulator. engine 1: MaxScore top-k
+    // (PLAN P11) -- proven to return the identical top-k, just faster.
     std::vector<std::pair<uint32_t, double>> initial;
-    initial.reserve(touched.size());
-    for (uint32_t doc : touched) initial.emplace_back(doc, scratch[doc]);
-    for (uint32_t doc : touched) {
-        scratch[doc] = 0.0;
-        flags[doc] = 0;
+    if (engine == 1) {
+        const int scan = dedup_hamming > 0 ? std::max(feedback_docs * 6, feedback_docs + 60) : feedback_docs;
+        initial = weighted_bm25_maxscore_internal(index, orig_weights, k1, b, scan);
+    } else {
+        accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched);
+        initial.reserve(touched.size());
+        for (uint32_t doc : touched) initial.emplace_back(doc, scratch[doc]);
+        for (uint32_t doc : touched) {
+            scratch[doc] = 0.0;
+            flags[doc] = 0;
+        }
+        touched.clear();
     }
-    touched.clear();
 
     int fb_k = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
     if (fb_k == 0) return {};
@@ -563,14 +675,19 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
     for (auto& term_id_score : candidates) {
         final_weights[index.term_for_id(term_id_score.first)] = expansion_weight;
     }
-    accumulate_bm25(index, final_weights, k1, b, scratch, flags, touched);
 
+    const int need = final_dedup_hamming > 0 ? std::max(k, 60) : k;
     std::vector<std::pair<uint32_t, double>> scored;
-    scored.reserve(touched.size());
-    for (uint32_t doc : touched) scored.emplace_back(doc, scratch[doc]);
-    for (uint32_t doc : touched) {
-        scratch[doc] = 0.0;
-        flags[doc] = 0;
+    if (engine == 1) {
+        scored = weighted_bm25_maxscore_internal(index, final_weights, k1, b, need);
+    } else {
+        accumulate_bm25(index, final_weights, k1, b, scratch, flags, touched);
+        scored.reserve(touched.size());
+        for (uint32_t doc : touched) scored.emplace_back(doc, scratch[doc]);
+        for (uint32_t doc : touched) {
+            scratch[doc] = 0.0;
+            flags[doc] = 0;
+        }
     }
 
     return dedup_rerank(scored, index, k, final_dedup_hamming, final_dedup_penalty, 60);

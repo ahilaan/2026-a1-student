@@ -799,6 +799,30 @@ const std::vector<double>& InvertedIndex::bm25_doc_denom(double k1, double b) co
     return bm25_denom_;
 }
 
+const std::vector<double>& InvertedIndex::bm25_term_ub(double k1, double b) const {
+    ensure_term_ids();
+    const uint32_t V = static_cast<uint32_t>(id_to_term_.size());
+    if (ub_k1_ == k1 && ub_b_ == b && bm25_ub_.size() == V) return bm25_ub_;
+    const std::vector<double>& Kd = bm25_doc_denom(k1, b);
+    const double k1p1 = k1 + 1.0;
+    bm25_ub_.assign(V, 0.0);
+    for (uint32_t id = 0; id < V; ++id) {
+        const uint64_t off = term_offset_[id];
+        const uint32_t df = term_df_[id];
+        double best = 0.0;
+        for (uint32_t i = 0; i < df; ++i) {
+            const Posting& p = postings_[off + i];
+            const double tf = static_cast<double>(p.tf);
+            const double c = (tf * k1p1) / (tf + Kd[p.doc]);
+            if (c > best) best = c;
+        }
+        bm25_ub_[id] = term_idf_[id] * best;
+    }
+    ub_k1_ = k1;
+    ub_b_ = b;
+    return bm25_ub_;
+}
+
 void InvertedIndex::ensure_doc_norms() const {
     if (doc_norms_ready_) return;
     doc_norms_.assign(N_, 0.0);

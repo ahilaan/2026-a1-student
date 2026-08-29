@@ -69,6 +69,7 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 6a | 2026-08-30 | P6 | coordinate-ascent linear reranker {BM25,PRF,QLD,DPH} z-normed | 0.7313 | −0.0001 | −0.0076 | 0.20 | 19.05 | REJECT — CA on all 50 topics learns `{prf:1.0, everything-else:0}`; held-out folds that pick nonzero others overfit | no |
 | 8a | 2026-08-30 | P8 | SDM ordered-bigram + unordered-window over PRF top-100 | ≤0.7235 | ≤−0.0079 | — | — | 19.05 | REJECT (lo=lu=0 reproduces PRF exactly; every proximity weight hurts, monotonically) | no |
 | 8b | 2026-08-30 | P8 | SDM over BM25 top-200 | ≤0.6628 | ≤−0.0057 | — | — | 19.05 | REJECT (proximity hurts on the weaker base too) | no |
+| 11a | 2026-08-30 | P11 | exact MaxScore top-k for the PRF phases (`engine=1`) | 0.7314 | ±0 (math-exact) | — | — | 19.05 | REJECT — **slower** (5.35 vs 4.46 ms) and not bit-identical: FP summation order differs from the dense accumulator, flipping ~5/50 deep tie-breaks | no (code kept, `engine=0` default) |
 
 ---
 
@@ -144,6 +145,7 @@ the released 50-topic dev set**:
 | P8 SDM ordered/unordered proximity | 0.7235 | hurts at any weight, PRF base or BM25 base |
 | P9 final-ranking near-dup suppression | 0.7054 | demotes legit near-dup relevant docs |
 | P10 corpus-derived acronym aliases | 0.7259 | good dictionary, but only 11/50 queries fire & it drifts |
+| P11 exact MaxScore dynamic pruning | 0.7314 | slower than the dense accumulator here + FP-order tie-break drift |
 
 **Conclusion (updated after P6/P8/P9/P10):** every quality lever in the
 plan has now been built and measured, and **none clears the tuned
@@ -269,6 +271,46 @@ rare-term noise without actually collapsing the vocabulary variants that
 error analysis flagged. Analyzer code kept (clean opt-in) for a possible
 future pairing with corpus-derived acronym expansion (P10); not shipped.
 
+### P6 / P8 / P9 / P10 / P11 — remaining ideas, all covered  ❌ all rejected
+
+Requested follow-up sweep to leave no plan item untested:
+
+- **P6 LTR** (`scripts/phase2_ltr.py`) — from-scratch coordinate-ascent
+  linear ranker over {BM25, PRF, QLD, DPH}, z-normalised per query,
+  repeated nested topic CV. On all 50 topics it converges to
+  `weight(PRF)=1`, everything else `0` (full-fit 0.7313 ≈ baseline). Folds
+  where CA picks nonzero other weights overfit (held-out mean −0.0076).
+  The optimal linear reranker over these signals *is* PRF-alone.
+- **P8 SDM** (`sdm_score`) — ordered adjacent-bigram + unordered-window
+  pseudo-terms added to a PRF (or BM25) pool, positions from an
+  in-process `capture_positions` index. `λ_ordered = λ_unordered = 0`
+  reproduces the base exactly; every positive proximity weight lowers
+  nDCG@10 monotonically, PRF base or BM25 base. No compact positions
+  codec was built — the signal earns no place even at zero byte cost.
+- **P9 final near-dup suppression** (`prf_score` `final_dedup_hamming` /
+  `final_dedup_penalty`) — SimHash, tight Hamming 3–12, penalty 0.3–0.8.
+  All ≤0.7054. CORD-19's legitimate preprint+published near-duplicate
+  relevant docs mean any suppression demotes a relevant result.
+- **P10 acronym aliases** (`extract_aliases` build flag, `aliases.bin`,
+  `alias_weight`) — build-time scan for `phrase (ACRONYM)` /
+  `ACRONYM (phrase)` with initial-matching + document-support threshold.
+  The extracted dictionary is genuinely good (WBC → white blood cell,
+  VZV → varicella zoster virus, YLL → year life lost, ...) but only 11/50
+  dev queries trigger any alias, mostly a noisy "SARS → …" match, and
+  expansion at any weight drifts (≤0.7259, −0.0055 at `alias_weight=0.1`).
+- **P11 exact MaxScore** (`prf_score` `engine=1`) — per-query-term BM25
+  upper bounds precomputed (`bm25_term_ub`), DAAT MaxScore with the same
+  (score, doc-id) tie-break. Mathematically exact (0 score mismatches
+  > 1e-9) but **(a) slower** — 5.35 ms vs 4.46 ms; the dense sequential
+  accumulator beats cursor-chasing at 171k docs / ~24 weighted terms —
+  and **(b) not bit-identical**: floating-point summation order differs
+  from the accumulator, flipping ~5/50 deep tie-breaks. Kept as
+  `engine=1` (default `0`), not enabled.
+
+Net: **all 14 plan phases now have a recorded result.** The ranking side
+is closed at 0.7314; the leaderboard route is the P3 size win (banked) plus
+whatever efficiency-modifier headroom the −41% index / −30% query latency
+already earned.
 
 ---
 
@@ -281,13 +323,13 @@ future pairing with corpus-derived acronym expansion (P10); not shipped.
 - [x] Persisted size aggressively reduced with ranking-invariant compression (32.2 → 19.0 MB).
 - [x] Lead/early-document evidence tested with its byte cost included (rejected).
 - [x] QLD + one DFR model (DPH) tested as independent lexical signals (rejected).
-- [ ] Small LTR reranker — not built: no independent signal survived to feed it.
+- [x] Small LTR reranker built (`scripts/phase2_ltr.py`, coordinate ascent) — learns weight(PRF)=1, all else 0; rejected.
 - [x] Compound-preserving analysis tested generically (rejected, kept opt-in).
-- [ ] SDM / real proximity — not pursued: the old proximity feature already failed, and positions carry a size cost the confirmed quality ceiling can't justify.
-- [x] Extreme duplicate suppression tested conservatively (P2 feedback dedup; a final-ranking dedup would behave the same on CORD-19's preprint/published pairs — rejected).
-- [ ] Corpus-derived acronym aliases — not built; deprioritised once P1/P5/P7 established the vocabulary-expansion ceiling.
-- [ ] Exact WAND — not built: query latency (~4.2 ms) is already low; the plan rates it optional at this corpus scale and it risks the 70% nDCG component.
-- [x] Numeric hot-path cleanup — term-id arrays + `K_d` precompute applied; CSR forward index deferred (forward index is load-time only, off the graded path).
+- [x] SDM / real proximity tested (`sdm_score`, ordered-bigram + unordered-window over PRF/BM25 pool) — hurts at every weight; no compact positions codec built since the feature earns no place even at zero byte cost.
+- [x] Extreme duplicate suppression tested conservatively (`prf_score` `final_dedup_*`; CORD-19's preprint/published pairs make it demote relevant docs — rejected).
+- [x] Corpus-derived acronym aliases tested (`extract_aliases` build option + `aliases.bin` + `alias_weight`) — good dictionary, hurts on the dev queries; rejected, kept opt-in.
+- [x] Exact WAND / MaxScore built (`engine=1`) — slower than the dense accumulator at this corpus scale + not bit-identical (FP summation order); rejected, code kept.
+- [x] Numeric hot-path cleanup — term-id arrays + `K_d` precompute + per-term BM25 upper bounds applied; CSR forward index deferred (forward index is load-time only, off the graded path).
 - [x] Final candidate beats the baseline under repeated held-out validation — on size/efficiency; nDCG/MAP held exactly (quality ceiling).
 - [x] Full conformance / unit / persistence suite passes (47 tests + opt-in full-corpus equivalence).
 - [x] Fresh-process build → save → load → retrieve passes (`harness.run_harness`, toy + full).

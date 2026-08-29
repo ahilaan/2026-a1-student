@@ -104,13 +104,14 @@ PYBIND11_MODULE(_core, m) {
         .def("prf_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int expansion_terms, double expansion_weight, int dedup_hamming, int final_dedup_hamming,
-                double final_dedup_penalty, double alias_weight) {
+                double final_dedup_penalty, double alias_weight, int engine) {
                  return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
-                                  dedup_hamming, final_dedup_hamming, final_dedup_penalty, alias_weight);
+                                  dedup_hamming, final_dedup_hamming, final_dedup_penalty, alias_weight, engine);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
              py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5, py::arg("dedup_hamming") = 0,
-             py::arg("final_dedup_hamming") = 0, py::arg("final_dedup_penalty") = 0.0, py::arg("alias_weight") = 0.0)
+             py::arg("final_dedup_hamming") = 0, py::arg("final_dedup_penalty") = 0.0, py::arg("alias_weight") = 0.0,
+             py::arg("engine") = 0)
         .def("ensure_simhash", &InvertedIndex::ensure_simhash,
              "Force construction of the per-doc 64-bit SimHash (otherwise lazy on first dedup use).")
         .def("rm3_score",
