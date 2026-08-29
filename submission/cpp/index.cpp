@@ -1042,32 +1042,69 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
                 const uint32_t n = std::min<uint32_t>(kPostingBlock, entry.df - base);
                 const Posting* blk = &postings_[entry.offset + base];
 
-                uint32_t max_gap = 0, max_tf = 0, exc = 0;
-                for (uint32_t i = 1; i < n; ++i)
-                    max_gap = std::max(max_gap, blk[i].doc - blk[i - 1].doc - 1);
+                uint32_t max_tf = 0, exc = 0;
+                std::vector<uint32_t> g(n > 0 ? n - 1 : 0);   // gap-1 for postings 1..n-1
+                for (uint32_t i = 1; i < n; ++i) g[i - 1] = blk[i].doc - blk[i - 1].doc - 1;
                 for (uint32_t i = 0; i < n; ++i)
                     if (blk[i].tf >= 2) { max_tf = std::max(max_tf, blk[i].tf - 2); ++exc; }
-                const int gap_bits = bit_width(max_gap);   // <= ~19 in practice
+                uint32_t max_gap = 0;
+                for (uint32_t v : g) max_gap = std::max(max_gap, v);
+                const int full_gap_bits = bit_width(max_gap);   // <= ~19 in practice
                 const int tf_bits = bit_width(max_tf);
                 const bool has_exc = exc > 0;
 
+                // C5 (PForDelta): pick a base width bw < full_gap_bits,
+                // pack the low bw bits of every gap, and patch the outliers
+                // that overflow. Exact cost model over sorted gaps; use the
+                // patched layout only when it is strictly smaller.
+                int base_w = full_gap_bits;
+                uint32_t pfor_exc = 0, pfor_high_w = 0;
+                {
+                    std::vector<uint32_t> sorted = g;
+                    std::sort(sorted.begin(), sorted.end(), [](uint32_t a, uint32_t b) { return a > b; });
+                    long long best = static_cast<long long>(full_gap_bits) * (n - 1);
+                    for (int bw2 = 0; bw2 < full_gap_bits; ++bw2) {
+                        const uint32_t limit = (bw2 >= 32) ? ~0u : (1u << bw2);
+                        // # gaps >= limit  (sorted desc)
+                        uint32_t ne = 0;
+                        while (ne < sorted.size() && sorted[ne] >= limit) ++ne;
+                        if (ne == 0) { base_w = bw2; pfor_exc = 0; pfor_high_w = 0; break; }
+                        const uint32_t hw = bit_width(sorted[0] >> bw2);
+                        const long long cost = static_cast<long long>(bw2) * (n - 1)
+                                               + static_cast<long long>(ne) * (7 + hw) + 16;  // +2 bytes
+                        if (cost < best) { best = cost; base_w = bw2; pfor_exc = ne; pfor_high_w = hw; }
+                    }
+                }
+                const bool patched = base_w < full_gap_bits;
+                const int gap_bits = patched ? base_w : full_gap_bits;
+
                 blockbuf.clear();
-                // Block 0 remains term-absolute; later block starts are the
-                // exact (unbiased) delta from the preceding block's last
-                // posting. Then one header byte: bits 0-5 = gap_bits,
-                // bit 6 = "has tf>1 exceptions". A block with no exceptions
-                // (37% of blocks -- all tf==1) then costs ZERO for the tf
-                // mask and the tf-width byte.
+                // Block 0 term-absolute; later blocks store the exact
+                // (unbiased) delta from the preceding block's last posting.
+                // Header byte: bits 0-5 = gap_bits, bit 6 = has tf>1
+                // exceptions, bit 7 = PForDelta-patched gaps.
                 const uint32_t first_doc_code =
                     base == 0 ? blk[0].doc
                               : blk[0].doc - postings_[entry.offset + base - 1].doc;
                 append_varint(blockbuf, first_doc_code);
-                blockbuf.push_back(static_cast<char>((gap_bits & 0x3F) | (has_exc ? 0x40 : 0)));
+                blockbuf.push_back(static_cast<char>((gap_bits & 0x3F) | (has_exc ? 0x40 : 0) |
+                                                     (patched ? 0x80 : 0)));
                 if (has_exc) blockbuf.push_back(static_cast<char>(tf_bits));
+                if (patched) {
+                    blockbuf.push_back(static_cast<char>(pfor_exc));       // <= 127
+                    blockbuf.push_back(static_cast<char>(pfor_high_w));
+                }
 
                 bits.clear();
                 BitWriter bw(bits);
-                for (uint32_t i = 1; i < n; ++i) bw.put(blk[i].doc - blk[i - 1].doc - 1, gap_bits);
+                for (uint32_t v : g) bw.put(v & (gap_bits >= 32 ? ~0u : ((1u << gap_bits) - 1)), gap_bits);
+                if (patched) {
+                    for (uint32_t i = 0; i < g.size(); ++i)
+                        if ((g[i] >> gap_bits) != 0) {
+                            bw.put(i, 7);
+                            bw.put(g[i] >> gap_bits, pfor_high_w);
+                        }
+                }
                 if (has_exc) {
                     for (uint32_t i = 0; i < n; ++i) bw.put(blk[i].tf >= 2 ? 1u : 0u, 1);
                     for (uint32_t i = 0; i < n; ++i)
@@ -1305,28 +1342,51 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
                 const uint8_t hdr = pbuf[pos++];
                 const int gap_bits = hdr & 0x3F;
                 const bool has_exc = (hdr & 0x40) != 0;
+                const bool patched = (hdr & 0x80) != 0;
                 int tf_bits = 0;
                 if (has_exc) {
                     if (pos + 1 > psize)
                         throw std::runtime_error("InvertedIndex::load: truncated postings.bin (tf width)");
                     tf_bits = static_cast<uint8_t>(pbuf[pos++]);
                 }
+                uint32_t pfor_exc = 0;
+                int pfor_high_w = 0;
+                if (patched) {
+                    if (pos + 2 > psize)
+                        throw std::runtime_error("InvertedIndex::load: truncated postings.bin (pfor header)");
+                    pfor_exc = static_cast<uint8_t>(pbuf[pos++]);
+                    pfor_high_w = static_cast<uint8_t>(pbuf[pos++]);
+                    if (pfor_exc > n || pfor_high_w > 32)
+                        throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (pfor header)");
+                }
                 if (gap_bits > 32 || tf_bits > 32)
                     throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (bit width > 32)");
 
                 BitReader br{pbuf + pos, pbuf + psize};
+                std::vector<uint32_t> g(n > 0 ? n - 1 : 0);
+                for (uint32_t j = 0; j + 1 < n; ++j) g[j] = br.get(gap_bits);
+                if (patched)
+                    for (uint32_t e = 0; e < pfor_exc; ++e) {
+                        const uint32_t p = br.get(7);
+                        const uint32_t high = br.get(pfor_high_w);
+                        if (p >= g.size())
+                            throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (pfor position)");
+                        g[p] |= high << gap_bits;
+                    }
                 std::vector<uint32_t> docs(n);
                 docs[0] = first_doc;
                 for (uint32_t j = 1; j < n; ++j)
-                    docs[j] = docs[j - 1] + 1 + br.get(gap_bits);
+                    docs[j] = docs[j - 1] + 1 + g[j - 1];
                 std::vector<uint8_t> is_exc(n, 0);
                 uint32_t exc = 0;
                 if (has_exc)
                     for (uint32_t j = 0; j < n; ++j) { is_exc[j] = static_cast<uint8_t>(br.get(1)); exc += is_exc[j]; }
 
                 const uint64_t total_bits =
-                    static_cast<uint64_t>(gap_bits) * (n - 1) + (has_exc ? n : 0) +
-                    static_cast<uint64_t>(tf_bits) * exc;
+                    static_cast<uint64_t>(gap_bits) * (n - 1)
+                    + (patched ? static_cast<uint64_t>(pfor_exc) * (7 + pfor_high_w) : 0)
+                    + (has_exc ? n : 0)
+                    + static_cast<uint64_t>(tf_bits) * exc;
                 const size_t block_bytes = static_cast<size_t>((total_bits + 7) / 8);
                 if (pos + block_bytes > psize)
                     throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block body)");

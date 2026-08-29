@@ -118,13 +118,20 @@ Targets: `< 18.238 MB` (min), `≤ 17.0 MB` (preferred), `≤ 16.5 MB` (stretch)
 | — | Phase-2 baseline (magic v3) | 16,491,960 | 19,048,950 | — | — | — |
 | C1 | cross-block first-doc deltas | 16,338,297 | 18,895,287 | −153,663 | byte-identical | **SHIP** (Codex) |
 | C3 | base-alphabet external-ID packing (docids 1,370,661 → 899,535) | 16,338,297 | 18,424,161 | −471,126 | byte-identical | **SHIP** |
-| C2 | 1-byte block header + omit tf-mask/width on all-`tf=1` blocks | 16,153,924 | **18,239,788** | −184,373 | byte-identical | **SHIP** |
+| C2 | 1-byte block header + omit tf-mask/width on all-`tf=1` blocks | 16,153,924 | 18,239,788 | −184,373 | byte-identical | **SHIP** |
+| C5 | PForDelta patched gap blocks (header bit 7) | 14,899,859 | **16,985,723** | −1,254,065 | byte-identical | **SHIP** |
 
-`18,239,788 B` — **1,487 B under** the 18,238,301 min threshold (magic v5).
+**`16,985,723 B` — under the ≤17 MB target** (−47.3% from the 32,226,981
+Phase-2 baseline; 1.25 MB under the size threshold with margin). magic v5.
 Every change verified: 0/50 full-corpus direct-vs-load ranking mismatches
 (doc-ids + scores), byte-deterministic build, 77 tests pass, shipped
-`retrieve()` output diff-empty. **Target ≤17 MB / stretch ≤16.5 MB** —
-C5 (PForDelta gap blocks) pending, expected the largest remaining win.
+`retrieve()` output diff-empty, `save()` still < 1 s.
+
+C5 detail: per block, in addition to the fixed max-gap-width layout, try a
+base width `bw < max`: pack the low `bw` bits of every gap, list the
+outliers as `(7-bit position, high-bits)`. Exact cost model over the
+block's sorted gaps; the patched layout is used only when strictly
+smaller (a per-block choice, header bit 7). No size regression possible.
 
 C3 detail: cord_uid / TREC-docno style ids are uniform length over a small
 alphabet. Detect L and |A|, bit-pack each id as a base-|A| integer in
