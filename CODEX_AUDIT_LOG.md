@@ -313,10 +313,83 @@ diff = 0), so this is a pure latency win: RM3 5.40 → 2.79 ms, fusion
 10.23 → 7.41 ms. The omitted docs barely matched the original query and
 RM3 would not rank them into the top-10.
 
-### E.2 — shared first-pass BM25 — pending (PRF and RM3 both compute the
-identical first-pass BM25 over the original query; a combined C++ entry
-point could save another ~1.5 ms). Deferred: 7.4 ms is already close to
-the pre-fusion 5.4 ms and comfortably fast.
+### E.2 — L1 component profile (`scripts/codex_latency_profile.py`, 25×)
 
-## F. Build-time profile  — pending
-## G. Final ship/reject table  — pending
+| component | median ms/query |
+|---|---:|
+| analyze | 0.004 |
+| BM25 first-pass k=200 | 0.95 |
+| prf2 arm (pooled) | 2.78 |
+| rm3 arm (pooled) | 2.58 |
+| **full `retrieve()` fusion** | **5.50** |
+| (both arms, *un*pooled) | 10.65 |
+
+Pooled final re-score (E.1) already recovered **5.15 ms**. The shipped
+5.35–5.50 ms is *at or below* the pre-fusion PRF baseline (5.40 ms) —
+the −47 % smaller `postings.bin` loads faster and offsets the second arm.
+
+**Not pursued** (latency already at baseline; risk/reward poor):
+- *Shared first-pass BM25* — each arm re-runs the identical ~0.95 ms
+  first pass; a combined C++ entry point saves ~1 ms but risks diverging
+  from the independently-tested `prf2_score` / `rm3_score`.
+- *CSR forward index* (README §25) — the forward-index scan is ~0.5 ms of
+  the pooled re-score, not the bottleneck; a load-time array rebuild would
+  shave a fraction of a ms for a non-trivial refactor.
+- *MaxScore* — rejected in Phase 2 (slower here + fp tie-break drift);
+  the dense accumulator is still the right choice at this scale.
+
+## F. Build-time profile
+
+3× median build (`build_from_path` + `save`, cold dir each time):
+**~18.5 s build + ~0.7 s save** — unchanged from the Phase-2 baseline.
+The PForDelta (C5) per-block cost model runs inside `save()` over ≤127-gap
+blocks with a ≤19-value width sweep; `save()` stays < 1 s. No build-time
+work done — §33 rates it last and it isn't limiting.
+
+## G. Final ship / reject table
+
+### Shipped this audit (branch `codex-audit`)
+
+| # | change | effect | evidence |
+|---|---|---|---|
+| — | **Codex RM3 background-smoothing fix** | RM3 alone 0.69 → 0.73 | oracle test `test_phase2_math_audit` |
+| D.3/D.7 | **`retrieve()` = RRF(PRF2 ⊕ RM3)**, w=0.4 | nDCG@10 **0.7314 → 0.7501** (+0.0187), MAP@10 0.0181 → 0.0195, P@10 0.806 → 0.822 | nested CV mean +0.0187 median +0.0174 pos-frac 0.84; bootstrap 0.95; `codex_fusion*.py` |
+| E.1 | RM3/PRF2 `rescore_pool=500` | fusion latency 10.6 → 5.5 ms, top-10 identical | 30× benchmark, per-query nDCG diff = 0 |
+| C1 | postings cross-block first-doc deltas (Codex) | −154 KB | equivalence tests |
+| C2 | 1-byte block header + all-`tf=1` mask omission | −184 KB | equivalence tests |
+| C3 | base-alphabet external-ID packing | docids −471 KB | equivalence tests |
+| C5 | PForDelta patched gap blocks | −1.25 MB | equivalence tests |
+| C6 | per-block sparse tf-exception list | −98 KB | equivalence tests |
+| DPH | `f≥dl` NaN guard (Codex) | edge-case correctness | oracle tests |
+
+**Net: nDCG@10 0.7314 → 0.7501, MAP@10 0.0181 → 0.0195, index
+32,226,981 → 16,887,659 B (−47.6 %), query 5.40 → 5.35 ms, build ~18.5 s
+(unchanged).** Provisional score 0.5138 → 0.5270.
+
+### Audited and confirmed GENUINE-NEGATIVE (correctly implemented)
+
+| lever | result | classification |
+|---|---|---|
+| QLD reranker | 0.53–0.60, oracle-verified, 0.72 corr. with PRF | GENUINE-NEGATIVE |
+| DPH reranker | 0.63, oracle-verified (NaN edge fixed) | GENUINE-NEGATIVE |
+| SDM proximity | hurts at any weight, even via scale-free RRF | GENUINE-NEGATIVE (README scale hypothesis disproven) |
+| compound analyzer | −0.025, canonical unification already satisfied for the dominant hyphenated form | HYPOTHESIS-MISMATCH → GENUINE-NEGATIVE |
+| document-feature LTR | near-tie + 3rd-arm both fail; 2-arm fusion is the sweet spot | GENUINE-NEGATIVE |
+| textbook RM3 / Bo1 alone | still below baseline after the fix | GENUINE-NEGATIVE |
+
+### Harness finding (not ours to fix)
+
+`harness/leaderboard.py::efficiency_modifier` returns < −0.10 for
+`ratio ≥ 2` (clamp applied before the `*2−1` remap). Slow side unbounded,
+fast side correctly capped at +0.10. Grading reference code — not
+modified. Practical effect: stay faster than the class median (we are, by
+a wide margin at 5.35 ms); no bonus for being > ~2× faster.
+
+### Not done
+
+- Compression C4/C7/C8/C9 — each < 300 KB, no size-score-bucket change.
+- Arithmetic tf coder — ~500 KB but a branchy hot decode path, no bucket change.
+- Full per-doc-feature LTR — needs an unbound per-doc-id accessor; every
+  lower-capacity variant is a consistent negative.
+- prf2 stand-alone drift gate — prf2 now ships *inside* the fusion where
+  RM3 already complements its drift; a separate gate is moot.

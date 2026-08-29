@@ -73,7 +73,41 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 
 ---
 
-## Final shipped state (`phase2` branch)
+## Final shipped state — updated after the Codex audit (branch `codex-audit`)
+
+| metric | Phase-2 baseline | `phase2` branch | **`codex-audit` (shipped)** |
+|---|---:|---:|---:|
+| full-dev nDCG@10 | 0.7314 | 0.7314 | **0.7501** (+0.0187) |
+| full-dev MAP@10 | 0.0181 | 0.0181 | **0.0195** (+0.0014) |
+| full-dev P@10 | 0.806 | 0.806 | **0.822** |
+| persisted index | 32,226,981 B | 19,048,949 B | **16,887,659 B** (−47.6%) |
+| mean query latency (30× bench) | ~5.4 ms | ~4.2 ms | **~5.35 ms** (≈ baseline) |
+| index build | ~18–20 s | ~17.5 s | ~18.5 s |
+| tests | 44 | 47 | **77** (+ opt-in full-corpus) |
+
+**The `phase2`-branch conclusion "0.7314 is the dev-set ceiling" was
+withdrawn** — it was reached against a **buggy RM3** (relevance model
+dropped the Dirichlet background for absent feedback terms; Codex fix
+verified against an independent oracle). With the fix, reciprocal-rank
+fusion of PRF2 ⊕ RM3 lifts nDCG@10 to **0.7501**, robust under repeated
+nested topic CV (mean +0.0187, median +0.0174, pos-frac 0.84, bootstrap
+0.95). See `CODEX_AUDIT_LOG.md` §D.3/§D.7.
+
+Compression continued: v3 → v5 postings codec (cross-block first-doc
+deltas, PForDelta patched gap blocks, sparse tf-exception lists, 1-byte
+block headers) + base-alphabet external-ID packing → **16,887,659 B**,
+comfortably inside the full-size-score region. All ranking-invariant
+(0/50 full-corpus direct-vs-load mismatches, byte-deterministic, shipped
+`retrieve()` output diff-empty). `CODEX_AUDIT_LOG.md` §C.
+
+Estimated leaderboard effect vs the Phase-2 baseline: **+0.0187 nDCG@10
+(×0.70 ≈ +0.013) + 0.0014 MAP@10 (×0.10 ≈ +0.0001) + ≈ +0.024 from the
+size component** (32.2 → 16.9 MB), efficiency unchanged. Provisional
+80%-score 0.5138 → **0.5270**.
+
+---
+
+## Final shipped state (superseded — kept for the `phase2`-branch record)
 
 | metric | baseline | shipped | Δ |
 |---|---:|---:|---:|
@@ -90,8 +124,7 @@ Estimated leaderboard effect vs the frozen baseline (29-Aug model):
 to ≈ full 0.10) plus a smaller efficiency-modifier gain from the −30 %
 query latency / −13 % build. nDCG/MAP unchanged — the quality exploration
 (P1/P2/P5/P7/P4) established that the tuned BM25+PRF is at the dev-set
-ceiling, so the leaderboard route here is size + efficiency, exactly as
-the plan's §27 fallback anticipated.
+ceiling **[withdrawn — see the Codex audit above]**.
 
 ### P14 ablation — what's enabled and why
 
