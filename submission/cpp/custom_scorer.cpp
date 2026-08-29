@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -42,6 +43,33 @@ std::vector<std::pair<std::string, double>> top_k_from_scored(std::vector<std::p
     out.reserve(scored.size());
     for (auto& ds : scored) out.emplace_back(index.external_id(ds.first), ds.second);
     return out;
+}
+
+// PLAN P9: extreme near-duplicate suppression in the final ranking. Take
+// the top `pool` by score, walk them best-first, and multiply a
+// candidate's score by (1 - penalty) once for every already-kept doc
+// within Hamming `hamming` of it (64-bit SimHash). Then return the top k
+// by the adjusted score. Tight thresholds only -- this is meant to swap a
+// redundant reprint for another relevant doc, not to diversify.
+std::vector<std::pair<std::string, double>> dedup_rerank(std::vector<std::pair<uint32_t, double>>& scored,
+                                                          const InvertedIndex& index, int k, int hamming,
+                                                          double penalty, int pool) {
+    if (hamming <= 0 || penalty <= 0.0) return top_k_from_scored(scored, index, k);
+    const int p = std::min<int>(pool, static_cast<int>(scored.size()));
+    std::partial_sort(scored.begin(), scored.begin() + p, scored.end(), score_rank_before);
+    scored.resize(p);
+    index.ensure_simhash();
+    std::vector<uint32_t> kept;
+    kept.reserve(p);
+    for (auto& ds : scored) {
+        const uint64_t h = index.simhash(ds.first);
+        int dups = 0;
+        for (uint32_t a : kept)
+            if (__builtin_popcountll(h ^ index.simhash(a)) <= hamming) ++dups;
+        for (int i = 0; i < dups; ++i) ds.second *= (1.0 - penalty);
+        kept.push_back(ds.first);
+    }
+    return top_k_from_scored(scored, index, k);
 }
 
 } // namespace
@@ -406,7 +434,9 @@ void accumulate_bm25(const InvertedIndex& index, const std::unordered_map<std::s
 
 std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
-                                                        double expansion_weight, int dedup_hamming) {
+                                                        double expansion_weight, int dedup_hamming,
+                                                        int final_dedup_hamming, double final_dedup_penalty,
+                                                        double alias_weight) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
@@ -414,6 +444,23 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
     for (auto& t : orig_tokens) ++orig_qtf[t];
     std::unordered_map<std::string, double> orig_weights;
     for (auto& kv : orig_qtf) orig_weights[kv.first] = static_cast<double>(kv.second);
+
+    // PLAN P10: corpus-derived acronym alias expansion (never replaces a
+    // query term, added at a low weight so it can't dominate).
+    if (alias_weight > 0.0 && !index.aliases().empty()) {
+        std::vector<std::string> add;
+        for (const auto& kv : orig_qtf)
+            if (const auto* ph = index.alias_for(kv.first))
+                for (const auto& t : *ph) add.push_back(t);
+        for (const auto& akv : index.aliases()) {
+            bool all_present = !akv.second.empty();
+            for (const auto& t : akv.second)
+                if (!orig_qtf.count(t)) { all_present = false; break; }
+            if (all_present) add.push_back(akv.first);
+        }
+        for (const auto& t : add)
+            if (!orig_qtf.count(t) && !orig_weights.count(t)) orig_weights[t] = alias_weight;
+    }
 
     const uint32_t N = index.num_docs();
     std::vector<double>& scratch = index.score_scratch();
@@ -526,7 +573,7 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
         flags[doc] = 0;
     }
 
-    return top_k_from_scored(scored, index, k);
+    return dedup_rerank(scored, index, k, final_dedup_hamming, final_dedup_penalty, 60);
 }
 
 namespace {
@@ -761,6 +808,90 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
         final_weights[index.term_for_id(c.first)] = w;
     }
     return weighted_bm25_topk(index, final_weights, k1, b, k);
+}
+
+std::vector<std::pair<std::string, double>> sdm_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, double lambda_ordered,
+                                                        double lambda_unordered, int ordered_window,
+                                                        int unordered_window, int pool, bool base_prf,
+                                                        int prf_feedback_docs, int prf_expansion_terms,
+                                                        double prf_expansion_weight) {
+    if (!index.has_positions())
+        throw std::runtime_error("sdm_score: index has no positional data (build with capture_positions=true)");
+    std::vector<std::string> qtoks = index.analyze(query);  // ordered, repeats kept
+    if (qtoks.size() < 2 || k <= 0) return {};
+
+    auto base = base_prf
+        ? prf_score(index, query, pool, k1, b, prf_feedback_docs, prf_expansion_terms, prf_expansion_weight,
+                    0, 0, 0.0, 0.0)
+        : bm25_score(index, query, pool, k1, b);
+    if (base.empty()) return {};
+    std::unordered_map<std::string, double> base_score;
+    for (auto& p : base) base_score[p.first] = p.second;
+
+    const uint32_t N = index.num_docs();
+    std::vector<std::string> distinct;
+    std::unordered_map<std::string, double> idf;
+    for (const auto& t : qtoks) {
+        if (idf.count(t)) continue;
+        const uint32_t df = index.document_frequency(t);
+        idf[t] = df ? std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0) : 0.0;
+        distinct.push_back(t);
+    }
+
+    // term -> {internal doc in the base pool -> (positions ptr, count)}
+    std::unordered_map<std::string, std::unordered_map<uint32_t, std::pair<const uint32_t*, uint32_t>>> tpos;
+    std::unordered_map<uint32_t, const std::string*> pool_docs;
+    for (const auto& t : distinct) {
+        uint32_t cnt = 0;
+        const Posting* ps = index.postings_for(t, cnt);
+        auto& m = tpos[t];
+        for (uint32_t i = 0; i < cnt; ++i) {
+            const std::string& ext = index.external_id(ps[i].doc);
+            if (!base_score.count(ext)) continue;
+            m[ps[i].doc] = {index.positions_at(ps, i), ps[i].tf};
+            pool_docs[ps[i].doc] = &ext;
+        }
+    }
+
+    std::unordered_map<uint32_t, double> ord, unord;
+    for (size_t p = 0; p + 1 < qtoks.size(); ++p) {
+        const std::string& a = qtoks[p];
+        const std::string& bb = qtoks[p + 1];
+        if (a == bb) continue;
+        const double pair_idf = idf[a] + idf[bb];
+        auto ita = tpos.find(a), itb = tpos.find(bb);
+        if (ita == tpos.end() || itb == tpos.end()) continue;
+        for (const auto& kv : ita->second) {
+            auto jt = itb->second.find(kv.first);
+            if (jt == itb->second.end()) continue;
+            const uint32_t* pa = kv.second.first;
+            const uint32_t na = kv.second.second;
+            const uint32_t* pb = jt->second.first;
+            const uint32_t nb = jt->second.second;
+            uint32_t oc = 0, uc = 0;
+            for (uint32_t x = 0; x < na; ++x)
+                for (uint32_t y = 0; y < nb; ++y) {
+                    const int d = static_cast<int>(pb[y]) - static_cast<int>(pa[x]);
+                    if (d > 0 && d <= ordered_window) ++oc;
+                    if (std::abs(d) <= unordered_window) ++uc;
+                }
+            if (oc) ord[kv.first] += pair_idf * std::log(1.0 + static_cast<double>(oc));
+            if (uc) unord[kv.first] += pair_idf * std::log(1.0 + static_cast<double>(uc));
+        }
+    }
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(pool_docs.size());
+    for (const auto& kv : pool_docs) {
+        double s = base_score[*kv.second];
+        auto io = ord.find(kv.first);
+        if (io != ord.end()) s += lambda_ordered * io->second;
+        auto iu = unord.find(kv.first);
+        if (iu != unord.end()) s += lambda_unordered * iu->second;
+        scored.emplace_back(kv.first, s);
+    }
+    return top_k_from_scored(scored, index, k);
 }
 
 namespace {

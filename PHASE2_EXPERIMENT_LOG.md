@@ -64,6 +64,11 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 4a | 2026-08-29 | P4 | lead/early-term rerank of PRF top-50 (L=16/32/64, λ sweep) | 0.7336 | +0.0022 | — | — | +1.5 (est) | REJECT (best +0.0022 within noise, non-monotonic; ~1.5 MB cost ≈ −0.003 leaderboard) | no |
 | 12d | 2026-08-29 | P12 | precomputed per-doc BM25 denominator `K_d` | 0.7314 | +0.0000 | — | — | 19.05 | bit-exact; query ~4.6→4.2 ms | **SHIP** |
 | — | 2026-08-29 | P1 | prf2 at shipped M=20/w=0.25/sf=0.3 + rank_weight/tf toggles | ≤0.7314 | ≤0.0000 | −0.0098 | 0.00 | 19.05 | REJECT (CV picks "all toggles off" = baseline 19/25 folds) | no |
+| 9a | 2026-08-30 | P9 | final-ranking near-dup suppression (SimHash, h=3–12, pen 0.3–0.8) | ≤0.7054 | ≤−0.0260 | — | — | 19.05 | REJECT (CORD-19 has legit near-dup relevant docs — preprint+published; suppressing one demotes a relevant doc) | no |
+| 10a | 2026-08-30 | P10 | corpus-derived acronym alias expansion (min_support 5, ~1.8k aliases) | ≤0.7259 | ≤−0.0055 | — | — | 19.05 | REJECT (extraction quality good — WBC/VZV/YLL etc — but only 11/50 dev queries fire, mostly on a noisy "SARS→…" match; hurts at every weight, +6s build) | no |
+| 6a | 2026-08-30 | P6 | coordinate-ascent linear reranker {BM25,PRF,QLD,DPH} z-normed | 0.7313 | −0.0001 | −0.0076 | 0.20 | 19.05 | REJECT — CA on all 50 topics learns `{prf:1.0, everything-else:0}`; held-out folds that pick nonzero others overfit | no |
+| 8a | 2026-08-30 | P8 | SDM ordered-bigram + unordered-window over PRF top-100 | ≤0.7235 | ≤−0.0079 | — | — | 19.05 | REJECT (lo=lu=0 reproduces PRF exactly; every proximity weight hurts, monotonically) | no |
+| 8b | 2026-08-30 | P8 | SDM over BM25 top-200 | ≤0.6628 | ≤−0.0057 | — | — | 19.05 | REJECT (proximity hurts on the weaker base too) | no |
 
 ---
 
@@ -135,14 +140,23 @@ the released 50-topic dev set**:
 | P5 RRF fusion PRF ⊕ {BM25,DPH,QLD} | ≤0.7256 | every mix drags PRF down |
 | P7 compound analyzer | 0.67–0.69 | adds noise + 2.6 MB |
 | P4 lead/early-term rerank | 0.7336 | +0.0022, within noise, costs ~1.5 MB |
+| P6 coordinate-ascent LTR | 0.7313 | CA learns PRF-alone; every other feature → 0 weight |
+| P8 SDM ordered/unordered proximity | 0.7235 | hurts at any weight, PRF base or BM25 base |
+| P9 final-ranking near-dup suppression | 0.7054 | demotes legit near-dup relevant docs |
+| P10 corpus-derived acronym aliases | 0.7259 | good dictionary, but only 11/50 queries fire & it drifts |
 
-**Conclusion:** the shipped tuned-BM25 + heuristic-PRF is at (or within
-noise of) the classical sparse-retrieval nDCG@10 ceiling for this dev set.
-The plan's central bet — a stronger feedback / reranking stack — does not
-pay off on TREC-COVID. The compression bet (P3) does. Remaining leaderboard
-upside is the efficiency modifier (P11/P12) and the already-banked size
-component. All rejected scorers stay in the codebase as candidate ensemble
-members for a possible P14 blend, but the frozen 0.7314 scorer ships.
+**Conclusion (updated after P6/P8/P9/P10):** every quality lever in the
+plan has now been built and measured, and **none clears the tuned
+BM25+PRF 0.7314 on the released dev set.** Coordinate-ascent LTR
+independently confirms it — given {BM25, PRF, QLD, DPH} it learns
+`weight(PRF)=1, everything else = 0`. The classical sparse-retrieval
+nDCG@10 ceiling for these 50 topics is 0.7314. The plan's central bet — a
+stronger feedback / reranking stack — does not pay off on TREC-COVID; the
+compression bet (P3) does. Remaining leaderboard upside is the efficiency
+modifier (P11) and the already-banked size component. Every rejected
+scorer + the analyzer/alias options stay in the codebase (opt-in, zero
+cost when off) for the report ablation and oral defense; the frozen 0.7314
+scorer ships.
 
 ---
 

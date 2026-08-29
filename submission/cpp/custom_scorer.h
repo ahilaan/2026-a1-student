@@ -117,9 +117,19 @@ std::vector<std::pair<std::string, double>> proximity_score(const InvertedIndex&
 //   already-accepted feedback doc, walking further down the initial
 //   ranking to refill -- so a cluster of near-duplicate papers doesn't get
 //   its vocabulary counted feedback_docs times.
+//   final_dedup_hamming > 0 (PLAN P9): after step 3, walk the top 60 by
+//   score and multiply a doc's score by (1 - final_dedup_penalty) once per
+//   already-kept doc within that Hamming distance -- extreme-near-duplicate
+//   suppression in the final top-k only.
+//   alias_weight > 0 (PLAN P10): before step 1, expand the query with
+//   corpus-derived acronym aliases (index.aliases()) at that weight --
+//   acronym query term -> its phrase terms, and, if every phrase term of
+//   an alias is in the query, -> the acronym. Never replaces query terms.
 std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
-                                                        double expansion_weight, int dedup_hamming = 0);
+                                                        double expansion_weight, int dedup_hamming = 0,
+                                                        int final_dedup_hamming = 0, double final_dedup_penalty = 0.0,
+                                                        double alias_weight = 0.0);
 
 // RM3-style weighted relevance feedback (PLAN P1 §6.2). Unlike prf_score
 // (which counts feedback-doc support * IDF and gives every kept term one
@@ -187,6 +197,21 @@ std::vector<std::pair<std::string, double>> qld_score(const InvertedIndex& index
 // formula; no Terrier source consulted.
 std::vector<std::pair<std::string, double>> dph_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int pool);
+
+// PLAN P8: sequential dependence model. Reranks the top `pool` of a base
+// run (PRF if base_prf, else BM25) by adding, for each adjacent analyzed
+// query-term pair, an ordered match count (second term within
+// `ordered_window` positions AFTER the first) and an unordered match
+// count (either order, within `unordered_window`), each scored BM25-style
+// (saturating in the count, weighted by the pair's summed IDF):
+//   S(d) = base(d) + lambda_ordered*ordered(d) + lambda_unordered*unordered(d)
+// Requires the index to carry positions (build capture_positions=true).
+std::vector<std::pair<std::string, double>> sdm_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, double lambda_ordered,
+                                                        double lambda_unordered, int ordered_window,
+                                                        int unordered_window, int pool, bool base_prf,
+                                                        int prf_feedback_docs, int prf_expansion_terms,
+                                                        double prf_expansion_weight);
 
 // DFR Bo1 (Bose-Einstein 1) query expansion (Amati, "Probability models
 // for information retrieval based on divergence from randomness", 2003;

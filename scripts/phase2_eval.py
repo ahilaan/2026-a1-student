@@ -72,6 +72,7 @@ ANALYZERS = {
     "compound": {"remove_stopwords": True, "stem": True, "emit_compounds": True},
     "compound+dropdigit": {"remove_stopwords": True, "stem": True, "emit_compounds": True,
                            "drop_compound_digits": True},
+    "alias": {"remove_stopwords": True, "stem": True, "extract_aliases": True, "alias_min_support": 5},
 }
 
 # Frozen shipped baseline (submission/retrieve.py constants as of the
@@ -118,7 +119,9 @@ def build_or_load_index(analyzer: str = "stopwords+stem", capture_positions: boo
         idx.build_from_path(corpus, remove_stopwords=cfg["remove_stopwords"], stem=cfg["stem"],
                             capture_positions=capture_positions,
                             emit_compounds=cfg.get("emit_compounds", False),
-                            drop_compound_digits=cfg.get("drop_compound_digits", False))
+                            drop_compound_digits=cfg.get("drop_compound_digits", False),
+                            extract_aliases=cfg.get("extract_aliases", False),
+                            alias_min_support=cfg.get("alias_min_support", 5))
         build_s = time.perf_counter() - t0
         idx.save(index_dir, with_positions=capture_positions)
         size = _dir_size(index_dir)
@@ -161,7 +164,10 @@ def make_scorer(cpp, name: str, params: dict) -> Callable[[str, int], List[Tuple
         et = p.get("expansion_terms", SHIP["expansion_terms"])
         ew = p.get("expansion_weight", SHIP["expansion_weight"])
         dh = int(p.get("dedup_hamming", 0))
-        return lambda q, k: cpp.prf_score(q, k, k1, b, fd, et, ew, dh)
+        fdh = int(p.get("final_dedup_hamming", 0))
+        fdp = float(p.get("final_dedup_penalty", 0.0))
+        aw = float(p.get("alias_weight", 0.0))
+        return lambda q, k: cpp.prf_score(q, k, k1, b, fd, et, ew, dh, fdh, fdp, aw)
     if name == "rm3":
         return _rm3_scorer(cpp, p)
     if name == "bo1":
@@ -176,6 +182,15 @@ def make_scorer(cpp, name: str, params: dict) -> Callable[[str, int], List[Tuple
         k1 = p.get("k1", SHIP["k1"]); b = p.get("b", SHIP["b"])
         pool = int(p.get("pool", 300))
         return lambda q, k: cpp.dph_score(q, k, k1, b, pool)
+    if name == "sdm":
+        k1 = p.get("k1", SHIP["k1"]); b = p.get("b", SHIP["b"])
+        lo = float(p.get("lambda_ordered", 0.1)); lu = float(p.get("lambda_unordered", 0.05))
+        ow = int(p.get("ordered_window", 1)); uw = int(p.get("unordered_window", 8))
+        pool = int(p.get("pool", 100)); base_prf = bool(p.get("base_prf", True))
+        fF = int(p.get("prf_feedback_docs", SHIP["feedback_docs"]))
+        fM = int(p.get("prf_expansion_terms", SHIP["expansion_terms"]))
+        fw = float(p.get("prf_expansion_weight", SHIP["expansion_weight"]))
+        return lambda q, k: cpp.sdm_score(q, k, k1, b, lo, lu, ow, uw, pool, base_prf, fF, fM, fw)
     raise ValueError(f"unknown scorer {name!r}")
 
 

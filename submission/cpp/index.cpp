@@ -398,12 +398,163 @@ void accumulate_document(const std::vector<std::string>& tokens, std::unordered_
         if (local_positions) (*local_positions)[tok].push_back(pos);
     }
 }
+
+// PLAN P10: scan one document's raw text for high-confidence
+// "phrase (ACRONYM)" and "ACRONYM (phrase)" pairs and vote for each
+// discovered (acronym-string -> phrase-string) mapping. `votes[acr][phrase]`
+// is later thresholded by document support in finalize_aliases().
+//
+// An acronym here is 2-8 chars, all letters/digits, with >=2 uppercase
+// letters and no lowercase (ACE2, SARS, ARDS, COVID19...). The phrase is
+// the run of words right next to the parenthesis whose leading letters
+// spell the acronym's letters in order (skipping words shorter than 3
+// chars, i.e. "of"/"and"/"the", which acronyms conventionally omit).
+bool looks_like_acronym(const std::string& s) {
+    if (s.size() < 2 || s.size() > 8) return false;
+    int upper = 0;
+    for (char c : s) {
+        if (c >= 'A' && c <= 'Z') ++upper;
+        else if (c >= 'a' && c <= 'z') return false;  // any lowercase -> not an acronym token
+        else if (!(c >= '0' && c <= '9')) return false;
+    }
+    return upper >= 2;
+}
+
+std::vector<std::string> split_words(const std::string& s) {
+    std::vector<std::string> w;
+    std::string cur;
+    for (char c : s) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) cur.push_back(c);
+        else if (!cur.empty()) { w.push_back(cur); cur.clear(); }
+    }
+    if (!cur.empty()) w.push_back(cur);
+    return w;
+}
+
+std::string to_lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+// Try to match `acr`'s letters against the initials of a suffix of `words`
+// (the words immediately before '('). Returns the matched phrase words
+// (lower-cased) on success.
+bool match_initials(const std::string& acr, const std::vector<std::string>& words,
+                     std::vector<std::string>& phrase_out) {
+    std::string letters;
+    for (char c : acr)
+        if (c >= 'A' && c <= 'Z') letters.push_back(static_cast<char>(c - 'A' + 'a'));
+    if (letters.size() < 2) return false;
+    // Walk words backward, matching acronym letters backward, skipping
+    // short connector words.
+    int wi = static_cast<int>(words.size()) - 1;
+    int li = static_cast<int>(letters.size()) - 1;
+    std::vector<std::string> phrase;
+    int skips = 0;
+    while (wi >= 0 && li >= 0) {
+        const std::string wl = to_lower(words[wi]);
+        if (wl.empty()) { --wi; continue; }
+        if (wl[0] == letters[li]) {
+            phrase.push_back(wl);
+            --wi;
+            --li;
+        } else if (wl.size() <= 2 && li != static_cast<int>(letters.size()) - 1 && skips < 3) {
+            phrase.push_back(wl);
+            ++skips;
+            --wi;
+        } else {
+            return false;
+        }
+    }
+    if (li >= 0) return false;  // ran out of words before matching all letters
+    std::reverse(phrase.begin(), phrase.end());
+    if (phrase.size() < 2 || phrase.size() > 10) return false;
+    phrase_out = std::move(phrase);
+    return true;
+}
+
+void scan_acronyms(const std::string& text,
+                    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>>& votes) {
+    std::unordered_map<std::string, std::string> local;  // dedupe within this doc
+    const size_t n = text.size();
+    for (size_t i = 0; i < n; ++i) {
+        if (text[i] != '(') continue;
+        const size_t close = text.find(')', i + 1);
+        if (close == std::string::npos || close - i > 80) continue;
+        const std::string inside = text.substr(i + 1, close - i - 1);
+        std::vector<std::string> inside_words = split_words(inside);
+
+        // Preceding ~12 words (enough for a long phrase).
+        std::vector<std::string> before;
+        {
+            size_t p = i;
+            while (p > 0 && before.size() < 14) {
+                while (p > 0 && !std::isalnum(static_cast<unsigned char>(text[p - 1]))) --p;
+                size_t e = p;
+                while (p > 0 && std::isalnum(static_cast<unsigned char>(text[p - 1]))) --p;
+                if (e > p) before.push_back(text.substr(p, e - p));
+                else break;
+            }
+            std::reverse(before.begin(), before.end());
+        }
+
+        // Case A: "phrase (ACRONYM)"
+        if (inside_words.size() == 1 && looks_like_acronym(inside_words[0])) {
+            std::vector<std::string> phrase;
+            if (match_initials(inside_words[0], before, phrase))
+                local[to_lower(inside_words[0])] = [&] {
+                    std::string j;
+                    for (auto& w : phrase) { if (!j.empty()) j.push_back(' '); j += w; }
+                    return j;
+                }();
+        }
+        // Case B: "ACRONYM (phrase)" -- the phrase reads forward inside the
+        // parens; match_initials walks it backward, matching the acronym's
+        // last letter to the phrase's last word, which is what we want.
+        if (!before.empty() && looks_like_acronym(before.back()) && inside_words.size() >= 2) {
+            std::vector<std::string> phrase;
+            if (match_initials(before.back(), inside_words, phrase))
+                local[to_lower(before.back())] = [&] {
+                    std::string j;
+                    for (auto& w : phrase) { if (!j.empty()) j.push_back(' '); j += w; }
+                    return j;
+                }();
+        }
+    }
+    for (auto& kv : local) votes[kv.first][kv.second] += 1;
+}
 }  // namespace
+
+void InvertedIndex::finalize_aliases(
+        const std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>>& votes,
+        uint32_t min_support) {
+    aliases_.clear();
+    for (const auto& acr_kv : votes) {
+        // Pick the single best-supported phrase for this acronym.
+        const std::string* best_phrase = nullptr;
+        uint32_t best = 0;
+        for (const auto& ph_kv : acr_kv.second)
+            if (ph_kv.second > best) { best = ph_kv.second; best_phrase = &ph_kv.first; }
+        if (!best_phrase || best < min_support) continue;
+
+        std::vector<std::string> acr_toks = tokenize(acr_kv.first, cfg_);
+        std::vector<std::string> phrase_toks = tokenize(*best_phrase, cfg_);
+        if (acr_toks.size() != 1 || phrase_toks.size() < 2) continue;
+        // Skip degenerate cases where the acronym analyses to a phrase term.
+        bool overlap = false;
+        for (const auto& pt : phrase_toks)
+            if (pt == acr_toks[0]) overlap = true;
+        if (overlap) continue;
+        aliases_[acr_toks[0]] = std::move(phrase_toks);
+    }
+}
 
 void InvertedIndex::build(const std::vector<std::string>& doc_ids,
                            const std::vector<std::string>& texts,
                            bool remove_stopwords, bool stem, bool capture_positions,
-                           bool emit_compounds, bool drop_compound_digits) {
+                           bool emit_compounds, bool drop_compound_digits,
+                           bool extract_aliases, uint32_t alias_min_support) {
     if (doc_ids.size() != texts.size())
         throw std::invalid_argument("InvertedIndex::build: doc_ids and texts must be the same length");
 
@@ -414,6 +565,7 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
     N_ = static_cast<uint32_t>(doc_ids.size());
     external_ids_ = doc_ids;
     doc_len_.assign(N_, 0);
+    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
 
     // Dynamic hash dictionary during construction (Section 1.10's "hash
     // dictionary" design): postings accumulate per term as documents are
@@ -430,6 +582,7 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
         std::vector<std::string> tokens = tokenize(texts[doc], cfg_);
         doc_len_[doc] = static_cast<uint32_t>(tokens.size());
         total_tokens += tokens.size();
+        if (extract_aliases) scan_acronyms(texts[doc], alias_votes);
 
         accumulate_document(tokens, local_tf, capture_positions ? &local_positions : nullptr);
 
@@ -442,17 +595,20 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
             }
         }
     }
+    if (extract_aliases) finalize_aliases(alias_votes, alias_min_support);
 
     total_tokens_ = total_tokens;
     finalize_from_building(building, capture_positions ? &building_positions : nullptr);
 }
 
 void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
-                                     bool capture_positions, bool emit_compounds, bool drop_compound_digits) {
+                                     bool capture_positions, bool emit_compounds, bool drop_compound_digits,
+                                     bool extract_aliases, uint32_t alias_min_support) {
     cfg_.remove_stopwords = remove_stopwords;
     cfg_.stem = stem;
     cfg_.emit_compounds = emit_compounds;
     cfg_.drop_compound_digits = drop_compound_digits;
+    std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
 
     std::ifstream f(corpus_path);
     if (!f) throw std::runtime_error("InvertedIndex::build_from_path: cannot open " + corpus_path);
@@ -489,6 +645,7 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
         std::vector<std::string> tokens = tokenize(text, cfg_);
         doc_len.push_back(static_cast<uint32_t>(tokens.size()));
         total_tokens += tokens.size();
+        if (extract_aliases) scan_acronyms(text, alias_votes);
 
         accumulate_document(tokens, local_tf, capture_positions ? &local_positions : nullptr);
 
@@ -509,6 +666,7 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
     doc_len_ = std::move(doc_len);
     total_tokens_ = total_tokens;
     finalize_from_building(building, capture_positions ? &building_positions : nullptr);
+    if (extract_aliases) finalize_aliases(alias_votes, alias_min_support);
 }
 
 uint32_t InvertedIndex::document_frequency(const std::string& term) const {
@@ -677,6 +835,32 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
         write_u8(f, persist_positions ? 1 : 0);
         write_u8(f, cfg_.emit_compounds ? 1 : 0);
         write_u8(f, cfg_.drop_compound_digits ? 1 : 0);
+        write_u8(f, aliases_.empty() ? 0 : 1);
+    }
+    if (!aliases_.empty()) {
+        // aliases.bin: varint(count), then per entry varint(acr_len)+bytes
+        // + varint(nphrase) + [varint(len)+bytes]... Written in sorted
+        // acronym order for deterministic bytes.
+        std::vector<const std::string*> akeys;
+        akeys.reserve(aliases_.size());
+        for (const auto& kv : aliases_) akeys.push_back(&kv.first);
+        std::sort(akeys.begin(), akeys.end(),
+                  [](const std::string* a, const std::string* b) { return *a < *b; });
+        std::string out;
+        append_varint(out, static_cast<uint32_t>(akeys.size()));
+        for (const std::string* ak : akeys) {
+            append_varint(out, static_cast<uint32_t>(ak->size()));
+            out.append(*ak);
+            const auto& ph = aliases_.at(*ak);
+            append_varint(out, static_cast<uint32_t>(ph.size()));
+            for (const auto& t : ph) {
+                append_varint(out, static_cast<uint32_t>(t.size()));
+                out.append(t);
+            }
+        }
+        std::ofstream f;
+        open_out(f, index_dir + "/aliases.bin");
+        f.write(out.data(), static_cast<std::streamsize>(out.size()));
     }
     {
         // docids.bin: count + fixed-width flag. If every external id has
@@ -826,6 +1010,7 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
     InvertedIndex idx;
     uint32_t vocab_size = 0;
     bool has_positions = false;
+    bool has_aliases = false;
 
     {
         std::ifstream f;
@@ -843,6 +1028,29 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
         has_positions = read_u8(f) != 0;
         idx.cfg_.emit_compounds = read_u8(f) != 0;
         idx.cfg_.drop_compound_digits = read_u8(f) != 0;
+        has_aliases = read_u8(f) != 0;
+    }
+    if (has_aliases) {
+        const std::string data = slurp(index_dir + "/aliases.bin");
+        const uint8_t* buf = reinterpret_cast<const uint8_t*>(data.data());
+        const size_t sz = data.size();
+        size_t pos = 0;
+        const uint32_t count = read_varint_buf(buf, sz, pos);
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t al = read_varint_buf(buf, sz, pos);
+            if (pos + al > sz) throw std::runtime_error("InvertedIndex::load: truncated aliases.bin");
+            std::string acr(data, pos, al);
+            pos += al;
+            const uint32_t np = read_varint_buf(buf, sz, pos);
+            std::vector<std::string> phrase(np);
+            for (uint32_t j = 0; j < np; ++j) {
+                const uint32_t tl = read_varint_buf(buf, sz, pos);
+                if (pos + tl > sz) throw std::runtime_error("InvertedIndex::load: truncated aliases.bin");
+                phrase[j].assign(data, pos, tl);
+                pos += tl;
+            }
+            idx.aliases_.emplace(std::move(acr), std::move(phrase));
+        }
     }
     {
         const std::string data = slurp(index_dir + "/docids.bin");

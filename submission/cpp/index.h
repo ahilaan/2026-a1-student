@@ -77,7 +77,8 @@ public:
     void build(const std::vector<std::string>& doc_ids,
                const std::vector<std::string>& texts,
                bool remove_stopwords, bool stem, bool capture_positions = false,
-               bool emit_compounds = false, bool drop_compound_digits = false);
+               bool emit_compounds = false, bool drop_compound_digits = false,
+               bool extract_aliases = false, uint32_t alias_min_support = 5);
 
     // Streams corpus_path directly (one JSON object per line, {"doc_id":
     // ..., "text": ...} — see data/README.md) and builds the index
@@ -89,7 +90,8 @@ public:
     // already have a corpus in memory.
     void build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
                           bool capture_positions = false,
-                          bool emit_compounds = false, bool drop_compound_digits = false);
+                          bool emit_compounds = false, bool drop_compound_digits = false,
+                          bool extract_aliases = false, uint32_t alias_min_support = 5);
 
     void save(const std::string& index_dir, bool with_positions = false) const;
     static InvertedIndex load(const std::string& index_dir);
@@ -178,6 +180,18 @@ public:
     void ensure_simhash() const;
     uint64_t simhash(uint32_t internal_id) const { return simhash_[internal_id]; }
 
+    // PLAN P10: corpus-derived acronym aliases. Built at index time by
+    // scanning raw text for "long phrase (ACRONYM)" / "ACRONYM (long
+    // phrase)" whose initials match, kept only if >= alias_min_support
+    // documents agree. Maps an analyzed acronym token -> its analyzed
+    // phrase tokens (both directions usable at query time). Persisted
+    // compactly in aliases.bin (opt-in); empty otherwise.
+    const std::vector<std::string>* alias_for(const std::string& analyzed_term) const {
+        auto it = aliases_.find(analyzed_term);
+        return it == aliases_.end() ? nullptr : &it->second;
+    }
+    const std::unordered_map<std::string, std::vector<std::string>>& aliases() const { return aliases_; }
+
     // Per-doc BM25 length-normalisation term K_d = k1*(1-b+b*dl/avgdl),
     // so a matched posting's denominator is just tf + K_d (PLAN P12 §17.4).
     // Cached for the most recently requested (k1,b); the competition
@@ -213,6 +227,12 @@ private:
     // into positions_/position_offsets_ in lockstep with postings_.
     void finalize_from_building(std::unordered_map<std::string, std::vector<Posting>>& building,
                                  std::unordered_map<std::string, std::vector<uint32_t>>* building_positions);
+    // PLAN P10: pick the best-supported phrase per acronym from the raw
+    // per-document votes, keep those with >= min_support document support,
+    // analyze both sides, store in aliases_.
+    void finalize_aliases(
+        const std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>>& votes,
+        uint32_t min_support);
 
     AnalyzerConfig cfg_;
     uint32_t N_ = 0;
@@ -239,6 +259,8 @@ private:
 
     mutable bool simhash_ready_ = false;
     mutable std::vector<uint64_t> simhash_;
+
+    std::unordered_map<std::string, std::vector<std::string>> aliases_;  // analyzed acronym -> analyzed phrase tokens
 
     mutable double denom_k1_ = -1.0, denom_b_ = -1.0;
     mutable std::vector<double> bm25_denom_;

@@ -27,12 +27,15 @@ PYBIND11_MODULE(_core, m) {
         .def("build", &InvertedIndex::build, py::arg("doc_ids"), py::arg("texts"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
              py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
+             py::arg("extract_aliases") = false, py::arg("alias_min_support") = 5,
              "Build the index in memory from parallel doc_id/text lists.")
         .def("build_from_path", &InvertedIndex::build_from_path, py::arg("corpus_path"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
              py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
+             py::arg("extract_aliases") = false, py::arg("alias_min_support") = 5,
              "Stream corpus_path directly in C++ and build the index -- Python never "
              "materializes the corpus or copies it across the pybind11 boundary.")
+        .def("aliases", &InvertedIndex::aliases, "Corpus-derived acronym alias map (analyzed acronym -> phrase terms).")
         .def("save", &InvertedIndex::save, py::arg("index_dir"), py::arg("with_positions") = false,
              "Persist the index to index_dir (see index.h for the on-disk layout).")
         .def_static("load", &InvertedIndex::load, py::arg("index_dir"),
@@ -100,12 +103,14 @@ PYBIND11_MODULE(_core, m) {
              py::arg("mode") = "smooth")
         .def("prf_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
-                int expansion_terms, double expansion_weight, int dedup_hamming) {
+                int expansion_terms, double expansion_weight, int dedup_hamming, int final_dedup_hamming,
+                double final_dedup_penalty, double alias_weight) {
                  return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
-                                  dedup_hamming);
+                                  dedup_hamming, final_dedup_hamming, final_dedup_penalty, alias_weight);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
-             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5, py::arg("dedup_hamming") = 0)
+             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5, py::arg("dedup_hamming") = 0,
+             py::arg("final_dedup_hamming") = 0, py::arg("final_dedup_penalty") = 0.0, py::arg("alias_weight") = 0.0)
         .def("ensure_simhash", &InvertedIndex::ensure_simhash,
              "Force construction of the per-doc 64-bit SimHash (otherwise lazy on first dedup use).")
         .def("rm3_score",
@@ -148,6 +153,15 @@ PYBIND11_MODULE(_core, m) {
                  return dph_score(idx, query, k, k1, b, pool);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("pool") = 300)
+        .def("sdm_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double lo, double lu,
+                int ow, int uw, int pool, bool base_prf, int fF, int fM, double fw) {
+                 return sdm_score(idx, query, k, k1, b, lo, lu, ow, uw, pool, base_prf, fF, fM, fw);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("lambda_ordered") = 0.1,
+             py::arg("lambda_unordered") = 0.05, py::arg("ordered_window") = 1, py::arg("unordered_window") = 8,
+             py::arg("pool") = 100, py::arg("base_prf") = true, py::arg("prf_feedback_docs") = 60,
+             py::arg("prf_expansion_terms") = 20, py::arg("prf_expansion_weight") = 0.25)
         .def("ensure_term_ids", &InvertedIndex::ensure_term_ids,
              "Force construction of the numeric term-id + CTF/IDF arrays the weighted feedback "
              "models need (otherwise lazy on first rm3_score/bo1_score call).")

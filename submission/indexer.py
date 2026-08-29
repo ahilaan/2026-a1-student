@@ -41,7 +41,8 @@ class InvertedIndex:
 
     def build(self, corpus: List[Tuple[str, str]], remove_stopwords: bool = False, stem: bool = False,
               capture_positions: bool = False, emit_compounds: bool = False,
-              drop_compound_digits: bool = False) -> None:
+              drop_compound_digits: bool = False, extract_aliases: bool = False,
+              alias_min_support: int = 5) -> None:
         """Build from an already-in-memory corpus (small tests/tooling).
         For the real build_index() path, prefer build_from_path() below —
         it streams the corpus.jsonl file directly in C++ instead of
@@ -52,11 +53,12 @@ class InvertedIndex:
         doc_ids = [doc_id for doc_id, _text in corpus]
         texts = [text for _doc_id, text in corpus]
         self._cpp.build(doc_ids, texts, remove_stopwords, stem, capture_positions,
-                        emit_compounds, drop_compound_digits)
+                        emit_compounds, drop_compound_digits, extract_aliases, alias_min_support)
 
     def build_from_path(self, corpus_path: str, remove_stopwords: bool = False, stem: bool = False,
                          capture_positions: bool = False, emit_compounds: bool = False,
-                         drop_compound_digits: bool = False) -> None:
+                         drop_compound_digits: bool = False, extract_aliases: bool = False,
+                         alias_min_support: int = 5) -> None:
         """Build directly from a corpus.jsonl file path — the corpus never
         crosses into Python at all, avoiding a full materialize-then-copy
         of potentially hundreds of thousands of documents just to hand
@@ -64,7 +66,8 @@ class InvertedIndex:
         capture_positions. emit_compounds/drop_compound_digits: PLAN P7
         compound-aware analysis (COVID-19 -> covid, 19, #covid19)."""
         self._cpp.build_from_path(corpus_path, remove_stopwords, stem, capture_positions,
-                                  emit_compounds, drop_compound_digits)
+                                  emit_compounds, drop_compound_digits, extract_aliases,
+                                  alias_min_support)
 
     def document_frequency(self, term: str) -> int:
         return self._cpp.document_frequency(term)
