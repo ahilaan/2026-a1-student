@@ -160,7 +160,22 @@ def make_scorer(cpp, name: str, params: dict) -> Callable[[str, int], List[Tuple
         return _rm3_scorer(cpp, p)
     if name == "bo1":
         return _bo1_scorer(cpp, p)
+    if name == "prf2":
+        return _prf2_scorer(cpp, p)
     raise ValueError(f"unknown scorer {name!r}")
+
+
+def _prf2_scorer(cpp, p):
+    k1 = p.get("k1", SHIP["k1"]); b = p.get("b", SHIP["b"])
+    fd = int(p.get("feedback_docs", 60))
+    et = int(p.get("expansion_terms", 20))
+    ew = float(p.get("expansion_weight", 0.25))
+    sf = float(p.get("support_frac", 0.3))
+    rw = bool(p.get("rank_weight", False))
+    rc = float(p.get("rank_c", 10.0))
+    tfd = bool(p.get("tf_in_doc", False))
+    wm = int(p.get("weight_mode", 0))
+    return lambda q, k: cpp.prf2_score(q, k, k1, b, fd, et, ew, sf, rw, rc, tfd, wm)
 
 
 def _rm3_scorer(cpp, p):
@@ -172,17 +187,17 @@ def _rm3_scorer(cpp, p):
     temp = float(p.get("temp", 1.0))
     rank_weight = bool(p.get("rank_weight", False))
     rank_c = float(p.get("rank_c", 60.0))
-    orig_boost = float(p.get("orig_boost", 1.0))
-    return lambda q, k: cpp.rm3_score(q, k, k1, b, fd, ft, lo, mu, temp,
-                                     rank_weight, rank_c, orig_boost)
+    idfw = float(p.get("idf_weight", 0.0))
+    msup = float(p.get("min_support", 0.0))
+    return lambda q, k: cpp.rm3_score(q, k, k1, b, fd, ft, lo, mu, temp, rank_weight, rank_c, idfw, msup)
 
 
 def _bo1_scorer(cpp, p):
     k1 = p.get("k1", SHIP["k1"]); b = p.get("b", SHIP["b"])
     fd = int(p.get("feedback_docs", 10))
     ft = int(p.get("feedback_terms", 20))
-    lo = float(p.get("lambda_orig", 0.6))
-    return lambda q, k: cpp.bo1_score(q, k, k1, b, fd, ft, lo)
+    ew = float(p.get("expansion_weight", 0.4))
+    return lambda q, k: cpp.bo1_score(q, k, k1, b, fd, ft, ew)
 
 
 # --------------------------------------------------------------------------

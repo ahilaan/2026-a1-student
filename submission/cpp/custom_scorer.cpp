@@ -503,4 +503,292 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
     return top_k_from_scored(scored, index, k);
 }
 
+namespace {
+
+// Shared phase 1 for rm3_score/bo1_score: run plain BM25 over the original
+// analyzed query terms and return the top `feedback_docs` (internal doc
+// id, score) pairs, score-descending. Leaves scratch/flags clean.
+std::vector<std::pair<uint32_t, double>> feedback_set(const InvertedIndex& index,
+                                                      const std::unordered_map<std::string, uint32_t>& orig_qtf,
+                                                      double k1, double b, int feedback_docs) {
+    std::unordered_map<std::string, double> orig_weights;
+    for (auto& kv : orig_qtf) orig_weights[kv.first] = static_cast<double>(kv.second);
+
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t> touched;
+    accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched);
+
+    std::vector<std::pair<uint32_t, double>> initial;
+    initial.reserve(touched.size());
+    for (uint32_t doc : touched) initial.emplace_back(doc, scratch[doc]);
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+
+    int fb_k = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
+    if (fb_k <= 0) return {};
+    std::partial_sort(initial.begin(), initial.begin() + fb_k, initial.end(),
+                       [](const auto& a, const auto& b) {
+                           if (a.second != b.second) return a.second > b.second;
+                           return a.first < b.first;
+                       });
+    initial.resize(fb_k);
+    return initial;
+}
+
+// Final ranking pass shared by rm3_score/bo1_score: weighted BM25 over
+// `weights` (term string -> weight), top k by external id.
+std::vector<std::pair<std::string, double>> weighted_bm25_topk(const InvertedIndex& index,
+                                                               const std::unordered_map<std::string, double>& weights,
+                                                               double k1, double b, int k) {
+    std::vector<double>& scratch = index.score_scratch();
+    std::vector<uint8_t>& flags = index.touched_flags();
+    std::vector<uint32_t> touched;
+    accumulate_bm25(index, weights, k1, b, scratch, flags, touched);
+
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(touched.size());
+    for (uint32_t doc : touched) scored.emplace_back(doc, scratch[doc]);
+    for (uint32_t doc : touched) {
+        scratch[doc] = 0.0;
+        flags[doc] = 0;
+    }
+    return top_k_from_scored(scored, index, k);
+}
+
+bool is_all_digits(const std::string& s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+}  // namespace
+
+std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int feedback_terms,
+                                                        double lambda_orig, double mu, double temp,
+                                                        bool rank_weight, double rank_c,
+                                                        double idf_weight, double min_support) {
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+    const double total_q = static_cast<double>(orig_tokens.size());
+
+    auto initial = feedback_set(index, orig_qtf, k1, b, feedback_docs);
+
+    // No feedback docs -> fall back to plain (unexpanded) weighted BM25.
+    std::unordered_map<std::string, double> final_weights;
+    for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
+    if (initial.empty())
+        return weighted_bm25_topk(index, final_weights, k1, b, k);
+
+    const int F = static_cast<int>(initial.size());
+
+    // ---- feedback-doc posterior P(d|q) ----
+    std::vector<double> pdq(F);
+    if (rank_weight) {
+        double s = 0.0;
+        for (int i = 0; i < F; ++i) { pdq[i] = 1.0 / (rank_c + i + 1.0); s += pdq[i]; }
+        for (int i = 0; i < F; ++i) pdq[i] /= s;
+    } else {
+        const double max_score = initial[0].second;
+        const double t = temp > 1e-9 ? temp : 1e-9;
+        double s = 0.0;
+        for (int i = 0; i < F; ++i) { pdq[i] = std::exp((initial[i].second - max_score) / t); s += pdq[i]; }
+        for (int i = 0; i < F; ++i) pdq[i] /= s;
+    }
+
+    // ---- relevance model P(w|R) = sum_d P(w|d) P(d|q) ----
+    index.ensure_forward_index();  // also ensures term ids / CTF
+    const double C = static_cast<double>(index.total_tokens());
+    std::unordered_map<uint32_t, double> pwr;             // term_id -> unnormalised P(w|R)
+    std::unordered_map<uint32_t, uint32_t> doc_support;   // term_id -> # feedback docs containing it
+    for (int i = 0; i < F; ++i) {
+        const uint32_t doc = initial[i].first;
+        const double dl = static_cast<double>(index.doc_length(doc));
+        const double denom = dl + mu;
+        const double wd = pdq[i];
+        for (auto& term_tf : index.forward_terms(doc)) {
+            const uint32_t tid = term_tf.first;
+            const double pwc = static_cast<double>(index.term_ctf(tid)) / C;
+            const double pwd = (static_cast<double>(term_tf.second) + mu * pwc) / denom;
+            pwr[tid] += wd * pwd;
+            doc_support[tid] += 1;
+        }
+    }
+
+    // ---- candidate filtering + top `feedback_terms` ----
+    // Selection score = P(w|R) * IDF(w)^idf_weight. idf_weight=0 is
+    // textbook RM3; idf_weight>0 pulls the model toward the same
+    // collection-rarity signal that makes the heuristic prf_score strong
+    // on this corpus. min_support (fraction of the F feedback docs a term
+    // must appear in) is the PRF topic-drift guard, off at 0.
+    const uint32_t min_sup = min_support > 0.0
+        ? std::max(1u, static_cast<uint32_t>(std::ceil(min_support * F)))
+        : 1u;
+    std::vector<std::pair<uint32_t, double>> cands;
+    cands.reserve(pwr.size());
+    for (auto& kv : pwr) {
+        if (doc_support[kv.first] < min_sup) continue;
+        const std::string& s = index.term_for_id(kv.first);
+        if (s.size() <= 1) continue;
+        if (orig_qtf.count(s)) continue;          // query terms carried by the original model
+        if (is_all_digits(s)) continue;
+        const double idf = index.term_idf(kv.first);
+        if (idf <= 0.0) continue;
+        double sel = kv.second;
+        if (idf_weight > 0.0) sel *= std::pow(idf, idf_weight);
+        cands.emplace_back(kv.first, sel);
+    }
+    const int M = std::min<int>(feedback_terms, static_cast<int>(cands.size()));
+    if (M > 0) {
+        std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
+                           [](const auto& a, const auto& b) { return a.second > b.second; });
+        cands.resize(M);
+    } else {
+        cands.clear();
+    }
+
+    double rsum = 0.0;
+    for (auto& c : cands) rsum += c.second;
+    if (rsum <= 0.0) rsum = 1.0;
+
+    // ---- RM3 interpolation ----
+    for (auto& kv : orig_qtf) {
+        const double porig = static_cast<double>(kv.second) / total_q;
+        final_weights[kv.first] = lambda_orig * porig;
+    }
+    for (auto& c : cands) {
+        const double prm = c.second / rsum;
+        final_weights[index.term_for_id(c.first)] += (1.0 - lambda_orig) * prm;
+    }
+    // Scale so the original-query weight mass == |Q| (BM25 score magnitude
+    // stays comparable across queries; ranking within a query is
+    // scale-invariant but stable magnitudes matter once this is fused).
+    double omass = 0.0;
+    for (auto& kv : orig_qtf) omass += final_weights[kv.first];
+    const double scale = omass > 1e-12 ? total_q / omass : 1.0;
+    for (auto& kv : final_weights) kv.second *= scale;
+
+    return weighted_bm25_topk(index, final_weights, k1, b, k);
+}
+
+std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int expansion_terms,
+                                                        double expansion_weight, double support_frac,
+                                                        bool rank_weight, double rank_c, bool tf_in_doc,
+                                                        int weight_mode) {
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+
+    auto initial = feedback_set(index, orig_qtf, k1, b, feedback_docs);
+
+    std::unordered_map<std::string, double> final_weights;
+    for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
+    if (initial.empty())
+        return weighted_bm25_topk(index, final_weights, k1, b, k);
+
+    const int F = static_cast<int>(initial.size());
+    index.ensure_forward_index();
+
+    // support signal: sum over feedback docs containing w of
+    //   [rank_weight ? 1/(rank_c+rank) : 1] * [tf_in_doc ? 1+ln tf(w,d) : 1]
+    std::unordered_map<uint32_t, double> support;
+    std::unordered_map<uint32_t, uint32_t> doc_count;
+    for (int i = 0; i < F; ++i) {
+        const double dw = rank_weight ? 1.0 / (rank_c + i + 1.0) : 1.0;
+        for (auto& term_tf : index.forward_terms(initial[i].first)) {
+            const double tw = tf_in_doc ? (1.0 + std::log(static_cast<double>(term_tf.second))) : 1.0;
+            support[term_tf.first] += dw * tw;
+            doc_count[term_tf.first] += 1;
+        }
+    }
+
+    const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+    std::vector<std::pair<uint32_t, double>> cands;
+    cands.reserve(support.size());
+    for (auto& kv : support) {
+        if (doc_count[kv.first] < min_sup) continue;
+        const std::string& s = index.term_for_id(kv.first);
+        if (s.size() <= 1) continue;
+        if (orig_qtf.count(s)) continue;
+        if (is_all_digits(s)) continue;
+        const double idf = index.term_idf(kv.first);
+        if (idf <= 0.0) continue;
+        cands.emplace_back(kv.first, kv.second * idf);
+    }
+    const int M = std::min<int>(expansion_terms, static_cast<int>(cands.size()));
+    if (M <= 0)
+        return weighted_bm25_topk(index, final_weights, k1, b, k);
+    std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
+                       [](const auto& a, const auto& b) { return a.second > b.second; });
+    cands.resize(M);
+
+    const double info_max = cands.front().second > 1e-12 ? cands.front().second : 1.0;
+    for (auto& c : cands) {
+        const double w = weight_mode == 1 ? expansion_weight * (c.second / info_max) : expansion_weight;
+        final_weights[index.term_for_id(c.first)] = w;
+    }
+    return weighted_bm25_topk(index, final_weights, k1, b, k);
+}
+
+std::vector<std::pair<std::string, double>> bo1_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int feedback_terms,
+                                                        double expansion_weight) {
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty() || k <= 0) return {};
+
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+
+    auto initial = feedback_set(index, orig_qtf, k1, b, feedback_docs);
+
+    std::unordered_map<std::string, double> final_weights;
+    for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
+    if (initial.empty())
+        return weighted_bm25_topk(index, final_weights, k1, b, k);
+
+    index.ensure_forward_index();
+    const double Ndocs = static_cast<double>(index.num_docs());
+
+    // tf_x(w): total frequency of w across the feedback set.
+    std::unordered_map<uint32_t, uint64_t> tfx;
+    for (auto& ds : initial)
+        for (auto& term_tf : index.forward_terms(ds.first))
+            tfx[term_tf.first] += term_tf.second;
+
+    std::vector<std::pair<uint32_t, double>> cands;
+    cands.reserve(tfx.size());
+    for (auto& kv : tfx) {
+        const std::string& s = index.term_for_id(kv.first);
+        if (s.size() <= 1) continue;
+        if (orig_qtf.count(s)) continue;
+        if (is_all_digits(s)) continue;
+        if (index.term_idf(kv.first) <= 0.0) continue;
+        const uint64_t ctf = index.term_ctf(kv.first);
+        if (ctf == 0) continue;
+        const double Pn = static_cast<double>(ctf) / Ndocs;
+        const double tf_x = static_cast<double>(kv.second);
+        const double w = tf_x * std::log2((1.0 + Pn) / Pn) + std::log2(1.0 + Pn);
+        cands.emplace_back(kv.first, w);
+    }
+    const int M = std::min<int>(feedback_terms, static_cast<int>(cands.size()));
+    if (M <= 0)
+        return weighted_bm25_topk(index, final_weights, k1, b, k);
+    std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
+                       [](const auto& a, const auto& b) { return a.second > b.second; });
+    cands.resize(M);
+
+    const double wmax = cands.front().second > 1e-12 ? cands.front().second : 1.0;
+    for (auto& c : cands)
+        final_weights[index.term_for_id(c.first)] += expansion_weight * (c.second / wmax);
+
+    return weighted_bm25_topk(index, final_weights, k1, b, k);
+}
+
 } // namespace sparseidx

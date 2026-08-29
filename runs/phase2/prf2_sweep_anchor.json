@@ -1,0 +1,116 @@
+{
+  "stage": "anchor",
+  "baseline_ndcg10": 0.7313841405654226,
+  "results": [
+    {
+      "ndcg10": 0.7313841405654226,
+      "map10": 0.0181282228959859,
+      "params": {
+        "expansion_terms": 20,
+        "expansion_weight": 0.25,
+        "feedback_docs": 60,
+        "rank_weight": false,
+        "support_frac": 0.3,
+        "tf_in_doc": false,
+        "weight_mode": 0
+      }
+    }
+  ],
+  "nested_cv": {
+    "seeds": [
+      13,
+      42,
+      73,
+      101,
+      2026
+    ],
+    "fold_deltas": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "mean_delta_ndcg10": 0.0,
+    "median_delta_ndcg10": 0.0,
+    "min_fold_delta": 0.0,
+    "positive_fold_fraction": 0.0,
+    "per_seed": [
+      {
+        "seed": 13,
+        "mean_delta": 0.0
+      },
+      {
+        "seed": 42,
+        "mean_delta": 0.0
+      },
+      {
+        "seed": 73,
+        "mean_delta": 0.0
+      },
+      {
+        "seed": 101,
+        "mean_delta": 0.0
+      },
+      {
+        "seed": 2026,
+        "mean_delta": 0.0
+      }
+    ],
+    "selection_counts": [
+      {
+        "key": [
+          [
+            "expansion_terms",
+            20
+          ],
+          [
+            "expansion_weight",
+            0.25
+          ],
+          [
+            "feedback_docs",
+            60
+          ],
+          [
+            "rank_weight",
+            false
+          ],
+          [
+            "support_frac",
+            0.3
+          ],
+          [
+            "tf_in_doc",
+            false
+          ],
+          [
+            "weight_mode",
+            0
+          ]
+        ],
+        "count": 25
+      }
+    ]
+  }
+}

@@ -148,6 +148,24 @@ public:
     }
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
 
+    // Stable numeric term IDs + the per-term collection statistics the
+    // weighted relevance-feedback models (custom_scorer.cpp's rm3_score /
+    // bo1_score) need: df, collection term frequency (CTF = sum of posting
+    // tfs), and BM25 IDF. All reconstructed at first use from the loaded
+    // postings -- none of it is persisted (PLAN P1 §6.1: "CTF ... can be
+    // reconstructed at load time, so do not persist it"). IDs are assigned
+    // in terms_ iteration order, identical to ensure_forward_index()'s, so
+    // forward_terms() ids and these arrays line up.
+    void ensure_term_ids() const;
+    uint32_t vocab_size() const { return static_cast<uint32_t>(terms_.size()); }
+    uint64_t total_tokens() const { return total_tokens_; }
+    int64_t term_id_for(const std::string& term) const;  // -1 if OOV
+    uint32_t term_df(uint32_t term_id) const { return term_df_[term_id]; }
+    uint64_t term_ctf(uint32_t term_id) const { return term_ctf_[term_id]; }
+    double term_idf(uint32_t term_id) const { return term_idf_[term_id]; }
+    // Postings for a term looked up by numeric id (mirrors postings_for()).
+    const Posting* postings_for_id(uint32_t term_id, uint32_t& count_out) const;
+
 private:
     // VSM document-vector norms (used by doc_norm()). Computed lazily,
     // once, on first use -- NOT unconditionally in build() (that would
@@ -199,6 +217,13 @@ private:
     mutable bool forward_built_ = false;
     mutable std::vector<std::string> id_to_term_;
     mutable std::vector<std::vector<std::pair<uint32_t, uint32_t>>> forward_index_;  // doc -> [(term_id, tf)]
+
+    mutable bool term_ids_ready_ = false;
+    mutable std::unordered_map<std::string, uint32_t> term_to_id_;
+    mutable std::vector<uint32_t> term_df_;      // by term id
+    mutable std::vector<uint64_t> term_ctf_;     // by term id (sum of posting tfs)
+    mutable std::vector<double> term_idf_;       // by term id (BM25 smoothed IDF)
+    mutable std::vector<uint64_t> term_offset_;  // by term id: offset into postings_
 };
 
 } // namespace sparseidx

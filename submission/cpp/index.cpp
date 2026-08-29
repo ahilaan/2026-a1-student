@@ -427,21 +427,61 @@ const uint32_t* InvertedIndex::positions_at(const Posting* slice_start, uint32_t
     return positions_.data() + position_offsets_[global_index];
 }
 
-void InvertedIndex::ensure_forward_index() const {
-    if (forward_built_) return;
+void InvertedIndex::ensure_term_ids() const {
+    if (term_ids_ready_) return;
 
+    const uint32_t V = static_cast<uint32_t>(terms_.size());
     id_to_term_.clear();
-    id_to_term_.reserve(terms_.size());
-    forward_index_.assign(N_, {});
+    id_to_term_.reserve(V);
+    term_to_id_.clear();
+    term_to_id_.reserve(V);
+    term_df_.assign(V, 0);
+    term_ctf_.assign(V, 0);
+    term_idf_.assign(V, 0.0);
+    term_offset_.assign(V, 0);
 
+    const double Nd = static_cast<double>(N_);
     uint32_t next_id = 0;
     for (auto& kv : terms_) {
-        uint32_t term_id = next_id++;
-        id_to_term_.push_back(kv.first);
+        const uint32_t id = next_id++;
         const TermEntry& entry = kv.second;
-        for (uint32_t i = 0; i < entry.df; ++i) {
-            const Posting& p = postings_[entry.offset + i];
-            forward_index_[p.doc].emplace_back(term_id, p.tf);
+        id_to_term_.push_back(kv.first);
+        term_to_id_.emplace(kv.first, id);
+        term_df_[id] = entry.df;
+        term_offset_[id] = entry.offset;
+        uint64_t ctf = 0;
+        for (uint32_t i = 0; i < entry.df; ++i) ctf += postings_[entry.offset + i].tf;
+        term_ctf_[id] = ctf;
+        term_idf_[id] = std::log((Nd - static_cast<double>(entry.df) + 0.5) /
+                                 (static_cast<double>(entry.df) + 0.5) + 1.0);
+    }
+    term_ids_ready_ = true;
+}
+
+int64_t InvertedIndex::term_id_for(const std::string& term) const {
+    ensure_term_ids();
+    auto it = term_to_id_.find(term);
+    return it == term_to_id_.end() ? -1 : static_cast<int64_t>(it->second);
+}
+
+const Posting* InvertedIndex::postings_for_id(uint32_t term_id, uint32_t& count_out) const {
+    ensure_term_ids();
+    count_out = term_df_[term_id];
+    return postings_.data() + term_offset_[term_id];
+}
+
+void InvertedIndex::ensure_forward_index() const {
+    if (forward_built_) return;
+    ensure_term_ids();
+
+    forward_index_.assign(N_, {});
+    const uint32_t V = static_cast<uint32_t>(id_to_term_.size());
+    for (uint32_t id = 0; id < V; ++id) {
+        const uint64_t offset = term_offset_[id];
+        const uint32_t df = term_df_[id];
+        for (uint32_t i = 0; i < df; ++i) {
+            const Posting& p = postings_[offset + i];
+            forward_index_[p.doc].emplace_back(id, p.tf);
         }
     }
     forward_built_ = true;

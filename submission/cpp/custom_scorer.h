@@ -116,4 +116,66 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight);
 
+// RM3-style weighted relevance feedback (PLAN P1 §6.2). Unlike prf_score
+// (which counts feedback-doc support * IDF and gives every kept term one
+// flat expansion_weight), this builds an actual term probability
+// distribution:
+//   1. First-pass BM25 with the original query -> top `feedback_docs`
+//      internal docs WITH scores.
+//   2. Feedback-doc posterior P(d|q): stable softmax over
+//      (score_d - max_score)/temp, or -- if rank_weight -- 1/(rank_c+rank).
+//   3. Per feedback doc, Dirichlet-smoothed term model
+//      P(w|d) = (tf(w,d) + mu*P(w|C)) / (dl(d) + mu),  P(w|C) = CTF(w)/|C|.
+//   4. Relevance model P(w|R) = sum_d P(w|d) * P(d|q), normalised over the
+//      top `feedback_terms` candidates (query terms, pure-digit tokens and
+//      non-discriminating idf<=0 terms excluded from the candidate list).
+//   5. RM3 interpolation P(w|Q') = lambda_orig*P(w|Q) + (1-lambda_orig)*P(w|R),
+//      P(w|Q) = qtf(w)/|Q|. Weights are then scaled so the original-query
+//      mass equals |Q| (keeps the weighted-BM25 score magnitude stable
+//      across queries), and the final ranking is weighted BM25 over the
+//      interpolated per-term weights.
+std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int feedback_terms,
+                                                        double lambda_orig, double mu, double temp,
+                                                        bool rank_weight, double rank_c,
+                                                        double idf_weight = 0.0, double min_support = 0.0);
+
+// prf2_score — the shipped heuristic prf_score with the weighted-evidence
+// knobs from PLAN P1 §6 opened up (prf_score itself stays frozen as the
+// tested fallback / ensemble member):
+//   * support_frac    : fraction of the F feedback docs a term must appear
+//                       in to be a candidate (prf_score hard-codes 0.3).
+//   * rank_weight      : weight each feedback doc's contribution to a
+//                       term's support score by 1/(rank_c+rank) instead of
+//                       counting it as 1 (rank #1 should not equal rank #F).
+//   * tf_in_doc        : multiply that per-doc contribution by
+//                       (1 + ln tf(w,d)) so a term used heavily inside a
+//                       feedback doc counts for more than a single mention.
+//   * weight_mode 0    : every selected expansion term gets the flat
+//                       expansion_weight (prf_score's behaviour).
+//   * weight_mode 1    : expansion term weight = expansion_weight *
+//                       (informativeness / max informativeness) -- the
+//                       stronger candidates get proportionally more.
+// Selection score is always (support signal) * IDF(w).
+std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int expansion_terms,
+                                                        double expansion_weight, double support_frac,
+                                                        bool rank_weight, double rank_c, bool tf_in_doc,
+                                                        int weight_mode);
+
+// DFR Bo1 (Bose-Einstein 1) query expansion (Amati, "Probability models
+// for information retrieval based on divergence from randomness", 2003;
+// PLAN P1 §6.3). For each candidate term in the pseudo-relevant set:
+//   Pn        = CTF(w) / N
+//   weight(w) = tf_x(w) * log2((1+Pn)/Pn) + log2(1+Pn)
+// where tf_x(w) is w's total frequency across the top `feedback_docs`
+// feedback docs. The top `feedback_terms` by weight are kept, weights
+// divided by the max, and the final ranking is weighted BM25 with the
+// original query terms at qtf and each expansion term at
+// expansion_weight * (weight(w)/weight_max). Implemented from the
+// published formula; not adapted from Terrier source.
+std::vector<std::pair<std::string, double>> bo1_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int feedback_terms,
+                                                        double expansion_weight);
+
 } // namespace sparseidx

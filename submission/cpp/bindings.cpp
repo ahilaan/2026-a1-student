@@ -102,5 +102,39 @@ PYBIND11_MODULE(_core, m) {
                  return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
-             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5);
+             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5)
+        .def("rm3_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,
+                double idf_weight, double min_support) {
+                 return rm3_score(idx, query, k, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
+                                  rank_weight, rank_c, idf_weight, min_support);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 20,
+             py::arg("feedback_terms") = 50, py::arg("lambda_orig") = 0.6, py::arg("mu") = 1000.0,
+             py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
+             py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0)
+        .def("prf2_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,
+                bool tf_in_doc, int weight_mode) {
+                 return prf2_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                   support_frac, rank_weight, rank_c, tf_in_doc, weight_mode);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 60,
+             py::arg("expansion_terms") = 20, py::arg("expansion_weight") = 0.25, py::arg("support_frac") = 0.3,
+             py::arg("rank_weight") = false, py::arg("rank_c") = 10.0, py::arg("tf_in_doc") = false,
+             py::arg("weight_mode") = 0)
+        .def("bo1_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int feedback_terms, double expansion_weight) {
+                 return bo1_score(idx, query, k, k1, b, feedback_docs, feedback_terms, expansion_weight);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
+             py::arg("feedback_terms") = 20, py::arg("expansion_weight") = 0.4)
+        .def("ensure_term_ids", &InvertedIndex::ensure_term_ids,
+             "Force construction of the numeric term-id + CTF/IDF arrays the weighted feedback "
+             "models need (otherwise lazy on first rm3_score/bo1_score call).")
+        .def("vocab_size", &InvertedIndex::vocab_size)
+        .def("total_tokens", &InvertedIndex::total_tokens);
 }
