@@ -377,27 +377,27 @@ void accumulate_bm25(const InvertedIndex& index, const std::unordered_map<std::s
                       double k1, double b, std::vector<double>& scratch, std::vector<uint8_t>& flags,
                       std::vector<uint32_t>& touched) {
     const uint32_t N = index.num_docs();
-    const double avgdl = index.avgdl();
+    // K_d = k1*(1-b+b*dl/avgdl) precomputed once per doc (PLAN P12 §17.4):
+    // the matched-posting denominator is then just tf + Kd[doc].
+    const std::vector<double>& Kd = index.bm25_doc_denom(k1, b);
+    const double k1p1 = k1 + 1.0;
     for (auto& kv : term_weights) {
         const std::string& term = kv.first;
-        double weight = kv.second;
+        const double weight = kv.second;
         uint32_t df = index.document_frequency(term);
         if (df == 0) continue;
-        double idf = std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
+        const double idf_w = weight * std::log((static_cast<double>(N) - df + 0.5) / (df + 0.5) + 1.0);
 
         uint32_t count = 0;
         const Posting* postings = index.postings_for(term, count);
         for (uint32_t i = 0; i < count; ++i) {
-            uint32_t doc = postings[i].doc;
-            uint32_t tf = postings[i].tf;
-            double dl = static_cast<double>(index.doc_length(doc));
-            double denom = tf + k1 * (1.0 - b + b * (dl / avgdl));
-            double contribution = idf * (tf * (k1 + 1.0)) / denom;
+            const uint32_t doc = postings[i].doc;
+            const double tf = static_cast<double>(postings[i].tf);
             if (!flags[doc]) {
                 flags[doc] = 1;
                 touched.push_back(doc);
             }
-            scratch[doc] += weight * contribution;
+            scratch[doc] += idf_w * (tf * k1p1) / (tf + Kd[doc]);
         }
     }
 }

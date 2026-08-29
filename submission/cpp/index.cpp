@@ -630,6 +630,17 @@ void InvertedIndex::ensure_simhash() const {
     simhash_ready_ = true;
 }
 
+const std::vector<double>& InvertedIndex::bm25_doc_denom(double k1, double b) const {
+    if (denom_k1_ == k1 && denom_b_ == b && bm25_denom_.size() == N_) return bm25_denom_;
+    bm25_denom_.resize(N_);
+    const double inv_avgdl = avgdl_ > 0.0 ? 1.0 / avgdl_ : 0.0;
+    for (uint32_t d = 0; d < N_; ++d)
+        bm25_denom_[d] = k1 * (1.0 - b + b * static_cast<double>(doc_len_[d]) * inv_avgdl);
+    denom_k1_ = k1;
+    denom_b_ = b;
+    return bm25_denom_;
+}
+
 void InvertedIndex::ensure_doc_norms() const {
     if (doc_norms_ready_) return;
     doc_norms_.assign(N_, 0.0);

@@ -61,6 +61,7 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 7b | 2026-08-29 | P7 | compound + drop_compound_digits | 0.6921 | −0.0393 | — | — | 21.58 | REJECT (still well below, still +2.5 MB) | no |
 | 2a | 2026-08-29 | P2 | PRF feedback-set SimHash dedup (hamming 2/3/4/6/8) | ≤0.7133 | ≤−0.0181 | — | — | 19.05 | REJECT (distinct-doc term count already handles dups; removing docs adds drift) | no |
 | 2b | 2026-08-29 | P2 | adaptive PRF gating — feature analysis | — | — | — | — | — | REJECT (no first-pass feature separates the 15 hurt topics from the 28 helped: meanidf 2.57 vs 2.54, margin 0.16 vs 0.15) | no |
+| 4a | 2026-08-29 | P4 | lead/early-term rerank of PRF top-50 (L=16/32/64, λ sweep) | 0.7336 | +0.0022 | — | — | +1.5 (est) | REJECT (best +0.0022 within noise, non-monotonic; ~1.5 MB cost ≈ −0.003 leaderboard) | no |
 
 ---
 
@@ -90,6 +91,7 @@ the released 50-topic dev set**:
 | P5 QLD / DPH rerankers | 0.53 / 0.63 | below plain BM25 |
 | P5 RRF fusion PRF ⊕ {BM25,DPH,QLD} | ≤0.7256 | every mix drags PRF down |
 | P7 compound analyzer | 0.67–0.69 | adds noise + 2.6 MB |
+| P4 lead/early-term rerank | 0.7336 | +0.0022, within noise, costs ~1.5 MB |
 
 **Conclusion:** the shipped tuned-BM25 + heuristic-PRF is at (or within
 noise of) the classical sparse-retrieval nDCG@10 ceiling for this dev set.

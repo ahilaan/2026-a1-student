@@ -178,6 +178,13 @@ public:
     void ensure_simhash() const;
     uint64_t simhash(uint32_t internal_id) const { return simhash_[internal_id]; }
 
+    // Per-doc BM25 length-normalisation term K_d = k1*(1-b+b*dl/avgdl),
+    // so a matched posting's denominator is just tf + K_d (PLAN P12 §17.4).
+    // Cached for the most recently requested (k1,b); the competition
+    // scorers use one fixed pair, so this recomputes ~never after load.
+    // The required bm25.cpp path is deliberately left computing it inline.
+    const std::vector<double>& bm25_doc_denom(double k1, double b) const;
+
 private:
     // VSM document-vector norms (used by doc_norm()). Computed lazily,
     // once, on first use -- NOT unconditionally in build() (that would
@@ -232,6 +239,9 @@ private:
 
     mutable bool simhash_ready_ = false;
     mutable std::vector<uint64_t> simhash_;
+
+    mutable double denom_k1_ = -1.0, denom_b_ = -1.0;
+    mutable std::vector<double> bm25_denom_;
 
     mutable bool term_ids_ready_ = false;
     mutable std::unordered_map<std::string, uint32_t> term_to_id_;
