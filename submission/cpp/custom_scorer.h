@@ -238,6 +238,26 @@ std::vector<std::pair<std::string, double>> sdm_score(const InvertedIndex& index
                                                         int prf_feedback_docs, int prf_expansion_terms,
                                                         double prf_expansion_weight);
 
+// feedback_lab_score (post-audit endgame, Workstream C) -- experimental
+// query-expansion bench, NOT wired into retrieve.py. One entry point for
+// four expansion-term-selection methods, each optionally seeded from the
+// shipped PRF2 ⊕ RM3 fused ranking instead of first-pass BM25:
+//   method 0  RM3 relevance model            (rm3_interp final weights)
+//   method 1  prf2 heuristic support*idf
+//   method 2  KL-divergence query model: rank by P(w|F)*log(P(w|F)/P(w|C))
+//   method 3  Rocchio with pseudo-negative feedback (ranks
+//             [neg_start, neg_start+neg_docs) as negatives, weight neg_weight)
+//   method 4  PRF2/RM3 consensus: only terms in both arms' top candidates,
+//             scored by reciprocal rank product
+//   seed_mode 0  feedback = first-pass BM25 top feedback_docs
+//   seed_mode 1  feedback = PRF2 ⊕ RM3 fused top feedback_docs (second round)
+// Driven by scripts/codex_quality_c.py under repeated nested topic CV.
+std::vector<std::pair<std::string, double>> feedback_lab_score(
+        const InvertedIndex& index, const std::string& query, int k, double k1, double b, int method, int seed_mode,
+        int feedback_docs, int feedback_terms, double expansion_weight, double lambda_orig, double mu,
+        double idf_weight, double support_frac, double rank_c, int neg_start, int neg_docs, double neg_weight,
+        int rescore_pool);
+
 // DFR Bo1 (Bose-Einstein 1) query expansion (Amati, "Probability models
 // for information retrieval based on divergence from randomness", 2003;
 // PLAN P1 §6.3). For each candidate term in the pseudo-relevant set:

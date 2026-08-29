@@ -158,6 +158,21 @@ PYBIND11_MODULE(_core, m) {
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
              py::arg("feedback_terms") = 20, py::arg("expansion_weight") = 0.4)
+        .def("feedback_lab_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int method,
+                int seed_mode, int feedback_docs, int feedback_terms, double expansion_weight, double lambda_orig,
+                double mu, double idf_weight, double support_frac, double rank_c, int neg_start, int neg_docs,
+                double neg_weight, int rescore_pool) {
+                 return feedback_lab_score(idx, query, k, k1, b, method, seed_mode, feedback_docs, feedback_terms,
+                                           expansion_weight, lambda_orig, mu, idf_weight, support_frac, rank_c,
+                                           neg_start, neg_docs, neg_weight, rescore_pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("method") = 0,
+             py::arg("seed_mode") = 0, py::arg("feedback_docs") = 50, py::arg("feedback_terms") = 15,
+             py::arg("expansion_weight") = 0.2, py::arg("lambda_orig") = 0.5, py::arg("mu") = 1000.0,
+             py::arg("idf_weight") = 0.5, py::arg("support_frac") = 0.15, py::arg("rank_c") = 10.0,
+             py::arg("neg_start") = 400, py::arg("neg_docs") = 100, py::arg("neg_weight") = 0.25,
+             py::arg("rescore_pool") = 500)
         .def("qld_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double mu, int pool) {
                  return qld_score(idx, query, k, k1, b, mu, pool);

@@ -471,3 +471,34 @@ Opt-in `SPIDX_BUILD_PROFILE=1` per-phase profiler → stderr.
 | + 4 workers + fast read | **~6.5 s** |
 
 **Net build time ~18 → ~6.5 s (−64 %)**, index byte-identical.
+
+## J. Post-audit endgame — four quality experiments vs the 0.7501 fusion
+
+`submission/cpp/custom_scorer.cpp::feedback_lab_score` (opt-in, not in
+`retrieve.py`) + `scripts/codex_quality_c.py`. Each expansion method run
+over a param grid, judged standalone **and** by complementarity — 2-arm
+RRF (shipped-fusion ⊕ method) and 3-arm RRF (prf2 ⊕ rm3 ⊕ method), fusion
+weight chosen inside training folds — under repeated nested topic CV
+(5 seeds × 5 folds) vs the **0.7501** fused baseline (not the 0.7314 PRF).
+
+| experiment | standalone CV mean ΔnDCG | best fused CV mean / median / min-fold / pos | verdict |
+|---|---:|---|---|
+| 1 — 2nd-round feedback, fused seed | −0.0176 | 2-arm −0.0112 / −0.0064 / −0.052 / 0.16 | **GENUINE-NEGATIVE** |
+| 2 — PRF2/RM3 consensus expansion | −0.0514 | 2-arm +0.0003 / −0.0004 / −0.0057 / **0.48** | **GENUINE-NEGATIVE** |
+| 3 — Rocchio + pseudo-negatives | −0.0482 | 2-arm −0.0034 / −0.0035 / −0.015 / 0.24 | **GENUINE-NEGATIVE** |
+| 4 — KL-divergence term selection | −0.0406 | 2-arm −0.0027 / −0.0009 / −0.018 / 0.40 | **GENUINE-NEGATIVE** |
+
+Every method is a standalone regression of 1.2–5.1 nDCG points; none
+survives fusion. Exp 2's 2-arm number (+0.0003 mean, −0.0004 median,
+0.48 positive-fold, negative worst fold, CV picks weight 0.3 = "add
+almost nothing") is centred on zero — noise, well under the §39 bar
+(pos ≥ 0.6, mean > 0, full-dev ≥ +0.010).
+
+One real sub-result: seeding the feedback set from the fused ranking
+(`seed_mode=1`) beats BM25-seeded PRF standalone at every setting
+(method 0, F=50: −0.0057 vs −0.0193) — the fused top-50 is a cleaner
+pseudo-relevant set — but still below the fusion it is seeded from, so
+not shippable. Confirms the audit's G-table conclusion: **the 2-arm
+fusion is the operating point; a third signal or a richer expansion does
+not clear it on this 50-topic set.** `feedback_lab_score` stays in the
+tree (opt-in, zero cost when unused) for the report ablation.

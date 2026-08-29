@@ -754,6 +754,42 @@ std::vector<std::pair<std::string, double>> weighted_bm25_topk(const InvertedInd
 // weighted_bm25_topk (K_d precompute, same tie-break) -- it just never
 // touches a document outside `pool`. O(pool * avg distinct terms/doc)
 // instead of O(sum of weight-term postings).
+// Score every doc in `pool` by weighted BM25 (see weighted_bm25_pool) and
+// return the internal (doc, score) pairs, score-descending, doc-id tie-
+// break -- no external-id conversion, no top-k cut. Used by
+// feedback_lab_score's fused-seed construction.
+std::vector<std::pair<uint32_t, double>> weighted_bm25_pool_internal(
+        const InvertedIndex& index, const std::unordered_map<std::string, double>& weights,
+        double k1, double b, const std::vector<uint32_t>& pool) {
+    index.ensure_forward_index();
+    const std::vector<double>& Kd = index.bm25_doc_denom(k1, b);
+    const double k1p1 = k1 + 1.0;
+    std::unordered_map<uint32_t, double> widf;
+    widf.reserve(weights.size());
+    for (const auto& kv : weights) {
+        const int64_t id = index.term_id_for(kv.first);
+        if (id < 0) continue;
+        widf[static_cast<uint32_t>(id)] = kv.second * index.term_idf(static_cast<uint32_t>(id));
+    }
+    std::vector<std::pair<uint32_t, double>> scored;
+    scored.reserve(pool.size());
+    for (uint32_t doc : pool) {
+        double s = 0.0;
+        for (const auto& term_tf : index.forward_terms(doc)) {
+            auto it = widf.find(term_tf.first);
+            if (it == widf.end()) continue;
+            const double tf = static_cast<double>(term_tf.second);
+            s += it->second * (tf * k1p1) / (tf + Kd[doc]);
+        }
+        scored.emplace_back(doc, s);
+    }
+    std::sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) {
+        if (a.second != b.second) return a.second > b.second;
+        return a.first < b.first;
+    });
+    return scored;
+}
+
 std::vector<std::pair<std::string, double>> weighted_bm25_pool(
         const InvertedIndex& index, const std::unordered_map<std::string, double>& weights,
         double k1, double b, int k, const std::vector<uint32_t>& pool) {
@@ -1447,6 +1483,370 @@ std::vector<std::pair<std::string, double>> dph_score(const InvertedIndex& index
         scored.emplace_back(doc, s);
     }
     return top_k_from_scored(scored, index, k);
+}
+
+namespace {
+
+// prf2-style expansion weights (term_id -> flat expansion_weight) from a
+// given internal feedback-doc list -- the heuristic arm's term selection,
+// factored out so feedback_lab_score can build a fused seed.
+std::unordered_map<uint32_t, double> prf2_expansion(const InvertedIndex& index,
+                                                     const std::unordered_map<std::string, uint32_t>& orig_qtf,
+                                                     const std::vector<uint32_t>& fb, int expansion_terms,
+                                                     double expansion_weight, double support_frac, double rank_c) {
+    std::unordered_map<uint32_t, double> support;
+    std::unordered_map<uint32_t, uint32_t> doc_count;
+    const int F = static_cast<int>(fb.size());
+    for (int i = 0; i < F; ++i) {
+        const double dw = 1.0 / (rank_c + i + 1.0);
+        for (auto& tt : index.forward_terms(fb[i])) {
+            support[tt.first] += dw * (1.0 + std::log(static_cast<double>(tt.second)));
+            doc_count[tt.first] += 1;
+        }
+    }
+    const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+    std::vector<std::pair<uint32_t, double>> cands;
+    for (auto& kv : support) {
+        if (doc_count[kv.first] < min_sup) continue;
+        const std::string& s = index.term_for_id(kv.first);
+        if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+        const double idf = index.term_idf(kv.first);
+        if (idf <= 0.0) continue;
+        cands.emplace_back(kv.first, kv.second * idf);
+    }
+    const int M = std::min<int>(expansion_terms, static_cast<int>(cands.size()));
+    std::unordered_map<uint32_t, double> out;
+    if (M <= 0) return out;
+    std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
+                       [](const auto& a, const auto& b) { return a.second > b.second; });
+    for (int i = 0; i < M; ++i) out[cands[i].first] = expansion_weight;
+    return out;
+}
+
+// RRF-fuse two internal (doc, score) rankings (prf2 arm weighted 1,
+// rm3 arm weighted w) into a fused internal-id list, best first.
+std::vector<uint32_t> rrf_internal(const std::vector<std::pair<uint32_t, double>>& a,
+                                    const std::vector<std::pair<uint32_t, double>>& bb, double w, double c) {
+    std::unordered_map<uint32_t, double> agg;
+    for (size_t i = 0; i < a.size(); ++i) agg[a[i].first] += 1.0 / (c + static_cast<double>(i) + 1.0);
+    for (size_t i = 0; i < bb.size(); ++i) agg[bb[i].first] += w / (c + static_cast<double>(i) + 1.0);
+    std::vector<std::pair<uint32_t, double>> v(agg.begin(), agg.end());
+    std::sort(v.begin(), v.end(), [](const auto& x, const auto& y) {
+        if (x.second != y.second) return x.second > y.second;
+        return x.first < y.first;
+    });
+    std::vector<uint32_t> out;
+    out.reserve(v.size());
+    for (auto& p : v) out.push_back(p.first);
+    return out;
+}
+
+}  // namespace
+
+// feedback_lab_score (post-audit endgame, Workstream C) -- one entry point
+// for four query-expansion experiments evaluated against the shipped
+// PRF2 ⊕ RM3 fusion baseline. NOT wired into retrieve.py; driven by
+// scripts/codex_quality_c.py under repeated nested topic CV.
+//
+//   method 0  RM3 relevance model (same math as rm3_score)
+//   method 1  prf2 heuristic support*idf selection
+//   method 2  KL-divergence term selection: rank candidates by
+//             P(w|F) * log(P(w|F) / P(w|C)), P(w|F) = feedback-set
+//             relative frequency (Ponte-style, the KL query model)
+//   method 3  Rocchio with pseudo-negative feedback: per term
+//             mean_{d in top F}(tf*idf) - neg_weight * mean_{d in
+//             ranks [neg_start, neg_start+neg_docs)}(tf*idf); keep the
+//             positives, top `feedback_terms`.
+//
+//   seed_mode 0  feedback docs = first-pass BM25 top F
+//   seed_mode 1  feedback docs = PRF2 ⊕ RM3 fused top F (second round)
+std::vector<std::pair<std::string, double>> feedback_lab_score(
+        const InvertedIndex& index, const std::string& query, int k, double k1, double b, int method, int seed_mode,
+        int feedback_docs, int feedback_terms, double expansion_weight, double lambda_orig, double mu,
+        double idf_weight, double support_frac, double rank_c, int neg_start, int neg_docs, double neg_weight,
+        int rescore_pool) {
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty() || k <= 0) return {};
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+    const double total_q = static_cast<double>(orig_tokens.size());
+
+    const int pool_n = rescore_pool > 0 ? std::max({feedback_docs, neg_start + neg_docs, rescore_pool})
+                                        : std::max(feedback_docs, neg_start + neg_docs);
+    auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
+    std::unordered_map<std::string, double> final_weights;
+    for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
+    if (initial.empty()) return weighted_bm25_topk(index, final_weights, k1, b, k);
+    index.ensure_forward_index();
+
+    const double C = static_cast<double>(index.total_tokens());
+    const int poolN = std::min<int>(std::max(rescore_pool, feedback_docs), static_cast<int>(initial.size()));
+    std::vector<uint32_t> pool;
+    pool.reserve(poolN);
+    for (int i = 0; i < poolN; ++i) pool.push_back(initial[i].first);
+
+    // ---- resolve the feedback-doc set ----
+    std::vector<uint32_t> fb;
+    if (seed_mode == 1) {
+        // Build a PRF2 ⊕ RM3 fused ranking over the pool and take its top F.
+        auto p_terms = prf2_expansion(index, orig_qtf, [&] {
+            std::vector<uint32_t> f0;
+            const int F0 = std::min<int>(60, static_cast<int>(initial.size()));
+            for (int i = 0; i < F0; ++i) f0.push_back(initial[i].first);
+            return f0;
+        }(), 30, 0.20, 0.20, 10.0);
+        // rm3 expansion for the seed: reuse method-0 math inline below via a
+        // lambda over a helper set; simpler: approximate the seed's rm3 arm
+        // with prf2 alone is too weak, so run a compact rm3 here.
+        std::unordered_map<uint32_t, double> r_terms;
+        {
+            const int F0 = std::min<int>(50, static_cast<int>(initial.size()));
+            const double max_s = initial[0].second;
+            std::vector<double> pdq(F0);
+            double ps = 0.0;
+            for (int i = 0; i < F0; ++i) { pdq[i] = std::exp(initial[i].second - max_s); ps += pdq[i]; }
+            for (int i = 0; i < F0; ++i) pdq[i] /= ps;
+            std::unordered_map<uint32_t, double> obs;
+            std::unordered_map<uint32_t, uint32_t> sup;
+            double bg = 0.0;
+            for (int i = 0; i < F0; ++i) {
+                const double dl = static_cast<double>(index.doc_length(initial[i].first));
+                const double denom = dl + mu;
+                bg += pdq[i] * mu / denom;
+                for (auto& tt : index.forward_terms(initial[i].first)) {
+                    obs[tt.first] += pdq[i] * static_cast<double>(tt.second) / denom;
+                    sup[tt.first] += 1;
+                }
+            }
+            std::vector<std::pair<uint32_t, double>> rc;
+            for (auto& kv : obs) {
+                if (sup[kv.first] < 1) continue;
+                const std::string& s = index.term_for_id(kv.first);
+                if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+                const double idf = index.term_idf(kv.first);
+                if (idf <= 0.0) continue;
+                const double pwr = kv.second + (static_cast<double>(index.term_ctf(kv.first)) / C) * bg;
+                rc.emplace_back(kv.first, pwr * std::pow(idf, 0.5));
+            }
+            const int RM = std::min<int>(15, static_cast<int>(rc.size()));
+            if (RM > 0) {
+                std::partial_sort(rc.begin(), rc.begin() + RM, rc.end(),
+                                   [](const auto& a, const auto& b) { return a.second > b.second; });
+                double rsum = 0.0;
+                for (int i = 0; i < RM; ++i) rsum += rc[i].second;
+                if (rsum <= 0.0) rsum = 1.0;
+                for (int i = 0; i < RM; ++i) r_terms[rc[i].first] = 0.5 * (rc[i].second / rsum);
+            }
+        }
+        std::unordered_map<std::string, double> pw, rw;
+        for (auto& kv : orig_qtf) { pw[kv.first] = kv.second; rw[kv.first] = kv.second; }
+        for (auto& kv : p_terms) pw[index.term_for_id(kv.first)] = kv.second;
+        for (auto& kv : r_terms) rw[index.term_for_id(kv.first)] += kv.second;
+        auto pr = weighted_bm25_pool_internal(index, pw, k1, b, pool);
+        auto rr = weighted_bm25_pool_internal(index, rw, k1, b, pool);
+        auto fused = rrf_internal(pr, rr, 0.4, 60.0);
+        const int F = std::min<int>(feedback_docs, static_cast<int>(fused.size()));
+        for (int i = 0; i < F; ++i) fb.push_back(fused[i]);
+    } else {
+        const int F = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
+        for (int i = 0; i < F; ++i) fb.push_back(initial[i].first);
+    }
+    const int F = static_cast<int>(fb.size());
+    if (F == 0) return weighted_bm25_topk(index, final_weights, k1, b, k);
+
+    // ---- candidate term selection by method ----
+    std::vector<std::pair<uint32_t, double>> cands;
+    bool rm3_interp = false;
+
+    if (method == 0) {  // RM3
+        rm3_interp = true;
+        const double max_s = initial[0].second;
+        std::vector<double> pdq(F);
+        double ps = 0.0;
+        for (int i = 0; i < F; ++i) { pdq[i] = std::exp(initial[std::min<int>(i, static_cast<int>(initial.size()) - 1)].second - max_s); ps += pdq[i]; }
+        for (int i = 0; i < F; ++i) pdq[i] /= ps;
+        std::unordered_map<uint32_t, double> obs;
+        std::unordered_map<uint32_t, uint32_t> sup;
+        double bg = 0.0;
+        for (int i = 0; i < F; ++i) {
+            const double dl = static_cast<double>(index.doc_length(fb[i]));
+            const double denom = dl + mu;
+            bg += pdq[i] * mu / denom;
+            for (auto& tt : index.forward_terms(fb[i])) {
+                obs[tt.first] += pdq[i] * static_cast<double>(tt.second) / denom;
+                sup[tt.first] += 1;
+            }
+        }
+        const uint32_t min_sup = std::max(1u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+        for (auto& kv : obs) {
+            if (sup[kv.first] < min_sup) continue;
+            const std::string& s = index.term_for_id(kv.first);
+            if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+            const double idf = index.term_idf(kv.first);
+            if (idf <= 0.0) continue;
+            double sel = kv.second + (static_cast<double>(index.term_ctf(kv.first)) / C) * bg;
+            if (idf_weight > 0.0) sel *= std::pow(idf, idf_weight);
+            cands.emplace_back(kv.first, sel);
+        }
+    } else if (method == 1) {  // prf2 heuristic
+        std::unordered_map<uint32_t, double> support;
+        std::unordered_map<uint32_t, uint32_t> doc_count;
+        for (int i = 0; i < F; ++i) {
+            const double dw = 1.0 / (rank_c + i + 1.0);
+            for (auto& tt : index.forward_terms(fb[i])) {
+                support[tt.first] += dw * (1.0 + std::log(static_cast<double>(tt.second)));
+                doc_count[tt.first] += 1;
+            }
+        }
+        const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+        for (auto& kv : support) {
+            if (doc_count[kv.first] < min_sup) continue;
+            const std::string& s = index.term_for_id(kv.first);
+            if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+            const double idf = index.term_idf(kv.first);
+            if (idf <= 0.0) continue;
+            cands.emplace_back(kv.first, kv.second * idf);
+        }
+    } else if (method == 2) {  // KL-divergence query model
+        std::unordered_map<uint32_t, uint64_t> tfsum;
+        std::unordered_map<uint32_t, uint32_t> doc_count;
+        uint64_t dlsum = 0;
+        for (int i = 0; i < F; ++i) {
+            dlsum += index.doc_length(fb[i]);
+            for (auto& tt : index.forward_terms(fb[i])) {
+                tfsum[tt.first] += tt.second;
+                doc_count[tt.first] += 1;
+            }
+        }
+        const double Ftok = dlsum > 0 ? static_cast<double>(dlsum) : 1.0;
+        const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+        for (auto& kv : tfsum) {
+            if (doc_count[kv.first] < min_sup) continue;
+            const std::string& s = index.term_for_id(kv.first);
+            if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+            const double idf = index.term_idf(kv.first);
+            if (idf <= 0.0) continue;
+            const uint64_t ctf = index.term_ctf(kv.first);
+            if (ctf == 0) continue;
+            const double pF = static_cast<double>(kv.second) / Ftok;
+            const double pC = static_cast<double>(ctf) / C;
+            if (pF <= pC) continue;  // only terms over-represented in the feedback set
+            cands.emplace_back(kv.first, pF * std::log(pF / pC));
+        }
+    } else if (method == 4) {  // PRF2 / RM3 consensus: keep only terms both
+        // arms would select, scored by the product of their normalised ranks.
+        // prf2 support*idf ranking:
+        std::unordered_map<uint32_t, double> support;
+        std::unordered_map<uint32_t, uint32_t> doc_count;
+        for (int i = 0; i < F; ++i) {
+            const double dw = 1.0 / (rank_c + i + 1.0);
+            for (auto& tt : index.forward_terms(fb[i])) {
+                support[tt.first] += dw * (1.0 + std::log(static_cast<double>(tt.second)));
+                doc_count[tt.first] += 1;
+            }
+        }
+        // rm3 pwr*idf^w ranking (reuse the method-0 accumulation):
+        const double max_s = initial[0].second;
+        std::vector<double> pdq(F);
+        double ps = 0.0;
+        for (int i = 0; i < F; ++i) {
+            pdq[i] = std::exp(initial[std::min<int>(i, static_cast<int>(initial.size()) - 1)].second - max_s);
+            ps += pdq[i];
+        }
+        for (int i = 0; i < F; ++i) pdq[i] /= ps;
+        std::unordered_map<uint32_t, double> obs;
+        double bg = 0.0;
+        for (int i = 0; i < F; ++i) {
+            const double denom = static_cast<double>(index.doc_length(fb[i])) + mu;
+            bg += pdq[i] * mu / denom;
+            for (auto& tt : index.forward_terms(fb[i]))
+                obs[tt.first] += pdq[i] * static_cast<double>(tt.second) / denom;
+        }
+        const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+        auto sortdesc = [](std::vector<std::pair<uint32_t, double>>& v) {
+            std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+                if (a.second != b.second) return a.second > b.second;
+                return a.first < b.first;
+            });
+        };
+        std::vector<std::pair<uint32_t, double>> pr, rr;
+        for (auto& kv : support) {
+            if (doc_count[kv.first] < min_sup) continue;
+            const std::string& s = index.term_for_id(kv.first);
+            if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+            const double idf = index.term_idf(kv.first);
+            if (idf <= 0.0) continue;
+            pr.emplace_back(kv.first, kv.second * idf);
+            double sel = obs[kv.first] + (static_cast<double>(index.term_ctf(kv.first)) / C) * bg;
+            if (idf_weight > 0.0) sel *= std::pow(idf, idf_weight);
+            rr.emplace_back(kv.first, sel);
+        }
+        sortdesc(pr);
+        sortdesc(rr);
+        const int cut = std::max(feedback_terms * 2, feedback_terms + 5);
+        std::unordered_map<uint32_t, int> prank;
+        for (int i = 0; i < static_cast<int>(pr.size()) && i < cut; ++i) prank[pr[i].first] = i + 1;
+        for (int i = 0; i < static_cast<int>(rr.size()) && i < cut; ++i) {
+            auto it = prank.find(rr[i].first);
+            if (it == prank.end()) continue;  // not in prf2's top -> no consensus
+            cands.emplace_back(rr[i].first, 1.0 / (static_cast<double>(it->second) * (i + 1)));
+        }
+    } else {  // method 3: Rocchio + pseudo-negatives
+        std::unordered_map<uint32_t, double> pos, neg;
+        std::unordered_map<uint32_t, uint32_t> doc_count;
+        for (int i = 0; i < F; ++i)
+            for (auto& tt : index.forward_terms(fb[i])) {
+                const double idf = index.term_idf(tt.first);
+                pos[tt.first] += static_cast<double>(tt.second) * (idf > 0.0 ? idf : 0.0);
+                doc_count[tt.first] += 1;
+            }
+        int ns = 0;
+        const int neg_lo = std::max(neg_start, F);
+        for (int i = neg_lo; i < neg_lo + neg_docs && i < static_cast<int>(initial.size()); ++i, ++ns)
+            for (auto& tt : index.forward_terms(initial[i].first)) {
+                const double idf = index.term_idf(tt.first);
+                neg[tt.first] += static_cast<double>(tt.second) * (idf > 0.0 ? idf : 0.0);
+            }
+        const double invF = 1.0 / F;
+        const double invN = ns > 0 ? 1.0 / ns : 0.0;
+        const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+        for (auto& kv : pos) {
+            if (doc_count[kv.first] < min_sup) continue;
+            const std::string& s = index.term_for_id(kv.first);
+            if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+            const double idf = index.term_idf(kv.first);
+            if (idf <= 0.0) continue;
+            double sel = kv.second * invF;
+            auto it = neg.find(kv.first);
+            if (it != neg.end()) sel -= neg_weight * it->second * invN;
+            if (sel <= 0.0) continue;
+            cands.emplace_back(kv.first, sel);
+        }
+    }
+
+    const int M = std::min<int>(feedback_terms, static_cast<int>(cands.size()));
+    if (M <= 0) return weighted_bm25_pool(index, final_weights, k1, b, k, pool);
+    std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
+                       [](const auto& a, const auto& b) {
+                           if (a.second != b.second) return a.second > b.second;
+                           return a.first < b.first;
+                       });
+    cands.resize(M);
+
+    if (rm3_interp) {
+        double rsum = 0.0;
+        for (auto& c : cands) rsum += c.second;
+        if (rsum <= 0.0) rsum = 1.0;
+        for (auto& kv : orig_qtf) final_weights[kv.first] = lambda_orig * (static_cast<double>(kv.second) / total_q);
+        for (auto& c : cands) final_weights[index.term_for_id(c.first)] += (1.0 - lambda_orig) * (c.second / rsum);
+        double omass = 0.0;
+        for (auto& kv : orig_qtf) omass += final_weights[kv.first];
+        const double scale = omass > 1e-12 ? total_q / omass : 1.0;
+        for (auto& kv : final_weights) kv.second *= scale;
+    } else {
+        for (auto& c : cands) final_weights[index.term_for_id(c.first)] = expansion_weight;
+    }
+    return weighted_bm25_pool(index, final_weights, k1, b, k, pool);
 }
 
 std::vector<std::pair<std::string, double>> bo1_score(const InvertedIndex& index, const std::string& query, int k,
