@@ -1238,12 +1238,15 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
         const double kd = Kd[doc];
         double sp = 0.0, sr = 0.0;
         for (const auto& tt : index.forward_terms(doc)) {
+            double wp = 0.0, wr = 0.0;
+            const bool hp = p_widf.get(tt.first, wp);
+            const bool hr = r_widf.get(tt.first, wr);
+            if (!(hp || hr)) continue;  // most forward terms are in neither weight set
             const double tf = static_cast<double>(tt.second);
             const double num = tf * k1p1;
             const double den = tf + kd;
-            double w;
-            if (p_widf.get(tt.first, w)) sp += w * num / den;
-            if (r_widf.get(tt.first, w)) sr += w * num / den;
+            if (hp) sp += wp * num / den;  // == (wp * (tf*k1p1)) / (tf+Kd[doc]) as before
+            if (hr) sr += wr * num / den;
         }
         p_scored.emplace_back(doc, sp);
         r_scored.emplace_back(doc, sr);
