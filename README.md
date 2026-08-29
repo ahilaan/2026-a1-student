@@ -16,8 +16,10 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   stopword removal and a from-scratch Porter stemmer (both **on** in the
   shipped config).
 - **Indexer**: an inverted index built by streaming `corpus.jsonl`
-  directly in C++ (no full-corpus materialization in Python), persisted
-  in a block-compressed on-disk format (v5): 128-posting blocks with
+  directly in C++ (no full-corpus materialization in Python) on a
+  deterministic fixed pool of worker threads — the built index is
+  byte-identical regardless of thread count (`tests/test_build_parallel.py`) —
+  persisted in a block-compressed on-disk format (v5): 128-posting blocks with
   cross-block first-doc deltas, PForDelta-patched doc-id gaps, an implicit
   `tf = 1` (one bit — or nothing for the 37% of blocks with no `tf > 1`)
   and a per-block choice between a bitmask and a sparse exception list for
@@ -50,10 +52,14 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
 
 On the released dev set (`data/full/`): **nDCG@10 = 0.7501, MAP@10 =
 0.0195, P@10 = 0.822, MRR = 0.9367**, index size ≈ 16.9 MB (16,887,659
-bytes), index build ≈ 18 s, mean query latency ≈ 5.4 ms (30× warm
-benchmark). (MAP@10's small absolute value is expected — every dev topic
-has 100+ judged-relevant documents, capping the metric's own ceiling at
-≈0.027; see the experiment log.)
+bytes), index build ≈ 5 s, mean query latency ≈ 2.2 ms (30× warm
+benchmark). The two fusion arms run as one shared C++ pass
+(`prf2_rm3_fusion_score`) — one first-pass BM25, one feedback scan, one
+re-score-pool traversal — whose two rankings are byte-identical to
+running the arms separately; the index build splits across 4 worker
+threads with a surface-form→stem cache. (MAP@10's small absolute value is
+expected — every dev topic has 100+ judged-relevant documents, capping
+the metric's own ceiling at ≈0.027; see the experiment log.)
 
 ### Phase 2 (competition round)
 
@@ -68,14 +74,23 @@ records) against `PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md` and
   bug fix the audit found); the v5 block-compressed index format (32.2 →
   **16.9 MB**, −48%, ranking-invariant); a precomputed per-doc BM25 length
   term; a pooled feedback re-score keeping query latency at baseline.
+- **Shipped (post-audit efficiency endgame, all ranking-/byte-invariant):**
+  the shared-work `prf2_rm3_fusion_score` pass + a CSR forward index +
+  dense generation-stamped weight lookup (mean query latency **5.4 → 2.2
+  ms**); a surface-form→stem cache, a deterministic 4-worker build, and a
+  whole-file corpus read (index build **~18 → ~6.5 s**, index
+  byte-identical).
 - **Tested and rejected** (none clears the fusion baseline on held-out
   topics): weighted RM3 / DFR Bo1 alone, an IDF-lifted relevance model,
   QLD and DPH rerankers, wider RRF ensembles, feedback-set / final-ranking
   SimHash deduplication, adaptive PRF gating, a compound-preserving
   analyzer, a lead/early-term signal, coordinate-ascent LTR, exact
-  MaxScore. The scorers and analyzer options remain in the codebase
-  (all opt-in, zero cost when off) for the report ablation and oral
-  defense.
+  MaxScore; and, vs the 0.7501 fusion, second-round feedback seeded from
+  the fused ranking, PRF2/RM3 consensus expansion, Rocchio with
+  pseudo-negatives, and KL-divergence feedback-term selection (all four
+  standalone regressions, none survives 2-/3-arm fusion under nested CV).
+  The scorers and analyzer options remain in the codebase (all opt-in,
+  zero cost when off) for the report ablation and oral defense.
 
 ## Quickstart
 
@@ -150,8 +165,10 @@ harness pass CI runs on every push (`.github/workflows/conformance.yml`),
 plus the additional tests this submission adds
 (`tests/test_required_components.py`,
 `tests/test_persistence_robustness.py`,
-`tests/test_compression_equivalence.py`) — 79 tests total (one full-corpus
-equivalence check is opt-in via `PHASE2_FULL_CORPUS_TEST=1`).
+`tests/test_compression_equivalence.py`,
+`tests/test_retrieve_fusion.py`, `tests/test_build_parallel.py`) — 83
+tests total (one full-corpus equivalence check is opt-in via
+`PHASE2_FULL_CORPUS_TEST=1`).
 
 ## Where the code lives
 

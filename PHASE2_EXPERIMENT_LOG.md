@@ -81,9 +81,17 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | full-dev MAP@10 | 0.0181 | 0.0181 | **0.0195** (+0.0014) |
 | full-dev P@10 | 0.806 | 0.806 | **0.822** |
 | persisted index | 32,226,981 B | 19,048,949 B | **16,887,659 B** (−47.6%) |
-| mean query latency (30× bench) | ~5.4 ms | ~4.2 ms | **~5.35 ms** (≈ baseline) |
-| index build | ~18–20 s | ~17.5 s | ~18.5 s |
-| tests | 44 | 47 | **77** (+ opt-in full-corpus) |
+| mean query latency (30× bench) | ~5.4 ms | ~4.2 ms | **~2.2 ms** (−59%, ranking byte-identical) |
+| index build | ~18–20 s | ~17.5 s | **~5 s** (−72%, index byte-identical) |
+| tests | 44 | 47 | **83** (+ opt-in full-corpus) |
+
+Post-audit efficiency endgame (`CODEX_AUDIT_LOG.md` §H/I): the two fusion
+arms run as one shared C++ pass (`prf2_rm3_fusion_score`) over a CSR
+forward index with a dense weight lookup — 5.4 → 2.2 ms, `ranking_sha256`
+unchanged; the index build gained a stem cache + a deterministic 4-worker
+loop + a whole-file corpus read — ~18 → ~5 s, every index byte identical
+across worker counts. Workstreams C (4 more expansion experiments) and D
+(15.5 MB compression) both closed NEGATIVE — `CODEX_AUDIT_LOG.md` §J/§K.
 
 **The `phase2`-branch conclusion "0.7314 is the dev-set ceiling" was
 withdrawn** — it was reached against a **buggy RM3** (relevance model

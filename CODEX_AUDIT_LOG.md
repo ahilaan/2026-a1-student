@@ -328,23 +328,22 @@ Pooled final re-score (E.1) already recovered **5.15 ms**. The shipped
 5.35–5.50 ms is *at or below* the pre-fusion PRF baseline (5.40 ms) —
 the −47 % smaller `postings.bin` loads faster and offsets the second arm.
 
-**Not pursued** (latency already at baseline; risk/reward poor):
-- *Shared first-pass BM25* — each arm re-runs the identical ~0.95 ms
-  first pass; a combined C++ entry point saves ~1 ms but risks diverging
-  from the independently-tested `prf2_score` / `rm3_score`.
-- *CSR forward index* (README §25) — the forward-index scan is ~0.5 ms of
-  the pooled re-score, not the bottleneck; a load-time array rebuild would
-  shave a fraction of a ms for a non-trivial refactor.
-- *MaxScore* — rejected in Phase 2 (slower here + fp tie-break drift);
-  the dense accumulator is still the right choice at this scale.
+**Not pursued *at audit time*** — *shared first-pass BM25* and *CSR
+forward index* were both later shipped in the post-audit endgame
+(section H): the combined `prf2_rm3_fusion_score` shares the passes while
+staying byte-equal to the separate `prf2_score`/`rm3_score` (asserted per
+topic), and CSR turned out to be a bigger win than estimated. Query
+latency 5.60 → 2.19 ms. *MaxScore* stays rejected (Phase 2: slower here +
+fp tie-break drift).
 
 ## F. Build-time profile
 
 3× median build (`build_from_path` + `save`, cold dir each time):
-**~18.5 s build + ~0.7 s save** — unchanged from the Phase-2 baseline.
-The PForDelta (C5) per-block cost model runs inside `save()` over ≤127-gap
-blocks with a ≤19-value width sweep; `save()` stays < 1 s. No build-time
-work done — §33 rates it last and it isn't limiting.
+**~18.5 s build + ~0.7 s save**. At audit time no build work was done
+(§33 rated it last). It was later made a first-class target in the
+post-audit endgame — see **section I** (StemCache + deterministic
+4-worker build + fast file read → ~6.5 s in the harness, index
+byte-identical).
 
 ## G. Final ship / reject table
 
@@ -362,9 +361,15 @@ work done — §33 rates it last and it isn't limiting.
 | C6 | per-block sparse tf-exception list | −98 KB | equivalence tests |
 | DPH | `f≥dl` NaN guard (Codex) | edge-case correctness | oracle tests |
 
-**Net: nDCG@10 0.7314 → 0.7501, MAP@10 0.0181 → 0.0195, index
+**Net (audit): nDCG@10 0.7314 → 0.7501, MAP@10 0.0181 → 0.0195, index
 32,226,981 → 16,887,659 B (−47.6 %), query 5.40 → 5.35 ms, build ~18.5 s
 (unchanged).** Provisional score 0.5138 → 0.5270.
+
+**Net (audit + post-audit endgame H/I):** quality and index size as
+above; **query latency 5.35 → 2.19 ms** (§H, ranking byte-identical);
+**index build ~18 → ~6.5 s** (§I, index byte-identical). Workstreams C
+(four more quality experiments) and D (15.5 MB compression) both
+concluded NEGATIVE / not reachable — see §J, §K.
 
 ### Audited and confirmed GENUINE-NEGATIVE (correctly implemented)
 
