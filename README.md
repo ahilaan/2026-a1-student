@@ -16,34 +16,85 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   stopword removal and a from-scratch Porter stemmer (both **on** in the
   shipped config).
 - **Indexer**: an inverted index built by streaming `corpus.jsonl`
-  directly in C++ (no full-corpus materialization in Python), persisted
-  with delta-encoded, varint-packed postings (~69% smaller than a naive
-  fixed-width encoding, verified byte-identical ranking output before/
-  after).
+  directly in C++ (no full-corpus materialization in Python) on a
+  deterministic fixed pool of worker threads — the built index is
+  byte-identical regardless of thread count (`tests/test_build_parallel.py`) —
+  persisted in a block-compressed on-disk format (v5): 128-posting blocks with
+  cross-block first-doc deltas, PForDelta-patched doc-id gaps, an implicit
+  `tf = 1` (one bit — or nothing for the 37% of blocks with no `tf > 1`)
+  and a per-block choice between a bitmask and a sparse exception list for
+  the rest, base-alphabet packing of uniform-length external ids
+  (8-char base-36 → 42 bits), bit-packed doc lengths, and a
+  lexicographically-sorted front-coded vocabulary. **16.9 MB on the full
+  dev corpus, down from 32.2 MB (−48%)**, with byte-identical ranking
+  output before/after (`tests/test_compression_equivalence.py`,
+  `tests/test_compression_c1.py`).
 - **Required scorers**: Boolean AND/OR, TF-IDF cosine VSM, and Okapi
   BM25 (tunable `k1`, `b`), each independently correct and tested
   (`tests/test_required_components.py`) regardless of whether the index
   came from a direct `build()` or the real `build()`→`save()`→
   fresh-process `load()` path the grading harness uses.
-- **Shipped scorer**: BM25 (`k1=2.4, b=0.6`, chosen using 5-fold
-  held-out parameter validation on the released dev topics) plus
-  pseudo-relevance feedback (`feedback_docs=60, expansion_terms=20,
-  expansion_weight=0.25` — justified by error analysis showing genuine
-  vocabulary mismatch on the worst dev topics, and validated with the
-  same fold-validation discipline plus a leakage audit and a paired-fold
-  significance check). The final configuration, and every rejected
-  alternative (query-term coverage, BM25+/BM25L, BM25/VSM fusion,
-  positional proximity), was selected through this dev-set ablation and
-  cross-validation process — see `scripts/tune_*.py` and
-  `scripts/error_analysis.py` for the exact methodology.
+- **Shipped scorer**: BM25 (`k1=2.4, b=0.6`, 5-fold held-out validated)
+  feeds two pseudo-relevance-feedback rankings that are then
+  **reciprocal-rank-fused**: (1) a heuristic PRF with rank-weighted,
+  `1+ln tf`-damped feedback-term selection, and (2) an RM3-style weighted
+  relevance model (Dirichlet document model, IDF-lifted candidate
+  selection, feedback-doc support gate). Each arm's final weighted-BM25
+  pass is restricted to the first-pass top-500 (exact for those docs).
+  The fusion weight and every parameter were selected inside training
+  folds; it is the one quality idea that holds up under repeated nested
+  topic CV (mean ΔnDCG@10 +0.0187, positive on 84% of held-out folds).
+  Rejected alternatives (query-term coverage, BM25+/BM25L, BM25/VSM
+  fusion, positional proximity/SDM, QLD, DPH, textbook RM3/Bo1 alone,
+  near-duplicate suppression, compound analyzer, coordinate-ascent LTR)
+  each fail this bar — see `scripts/tune_*.py`, `scripts/codex_fusion*.py`,
+  `scripts/error_analysis.py`.
 
-On the released dev set (`data/full/`, downloaded via
-`scripts/download_full_corpus.py`): **nDCG@10 = 0.7314, MAP@10 = 0.0181,
-MRR = 0.9525, P@10 = 0.8060**, index size ≈ 30.7MB, mean query latency
-≈ 6ms. (MAP@10's small absolute value is expected, not a bug — every dev
-topic here has 100+ judged-relevant documents, capping the metric's own
-theoretical ceiling at ≈0.027 regardless of ranking quality; see the
-experiment log for the derivation.)
+On the released dev set (`data/full/`): **nDCG@10 = 0.7501, MAP@10 =
+0.0195, P@10 = 0.822, MRR = 0.9367**, index size ≈ 16.9 MB (16,887,659
+bytes), index build ≈ 5 s (peak RSS ≈ 425 MB), `load_index` ≈ 0.6 s,
+query latency mean ≈ 2.2 ms / p95 ≈ 2.9 ms (30× warm benchmark). The two
+fusion arms run as one shared C++ pass (`prf2_rm3_fusion_score`) — one
+first-pass BM25, one feedback scan, one re-score-pool traversal — whose
+two rankings are byte-identical to running the arms separately; the index
+build `mmap`s the corpus and splits across 4 worker threads with a
+surface-form→stem cache, at a peak RSS of ≈ 1.6 × corpus bytes (well
+under 8 GB for corpora far larger than TREC-COVID). (MAP@10's small
+absolute value is expected — every dev topic has 100+ judged-relevant
+documents, capping the metric's own ceiling at ≈0.027; see the experiment
+log.)
+
+### Phase 2 (competition round)
+
+Phase 2 work is tracked in `PHASE2_EXPERIMENT_LOG.md` and, for the
+independent second-pass audit, `CODEX_AUDIT_LOG.md` (every attempt,
+shipped or rejected, with `runs/phase2/*.json` and `runs/codex_audit/*.json`
+records) against `PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md` and
+`CODEX_PHASE2_AUDIT_AND_ENDGAME.md`. Summary:
+
+- **Shipped:** PRF2 ⊕ RM3 reciprocal-rank fusion (nDCG@10 0.7314 →
+  **0.7501**, held-out-CV validated — enabled by an RM3 relevance-model
+  bug fix the audit found); the v5 block-compressed index format (32.2 →
+  **16.9 MB**, −48%, ranking-invariant); a precomputed per-doc BM25 length
+  term; a pooled feedback re-score keeping query latency at baseline.
+- **Shipped (post-audit efficiency endgame, all ranking-/byte-invariant):**
+  the shared-work `prf2_rm3_fusion_score` pass + a CSR forward index +
+  dense generation-stamped weight lookup (mean query latency **5.4 → 2.2
+  ms**); a surface-form→stem cache, a deterministic 4-worker build, and a
+  `mmap` + `string_view` corpus ingestion (index build **~18 → ~5 s**,
+  peak build RSS **624 → 425 MB**, index byte-identical across worker
+  counts and mmap/heap paths).
+- **Tested and rejected** (none clears the fusion baseline on held-out
+  topics): weighted RM3 / DFR Bo1 alone, an IDF-lifted relevance model,
+  QLD and DPH rerankers, wider RRF ensembles, feedback-set / final-ranking
+  SimHash deduplication, adaptive PRF gating, a compound-preserving
+  analyzer, a lead/early-term signal, coordinate-ascent LTR, exact
+  MaxScore; and, vs the 0.7501 fusion, second-round feedback seeded from
+  the fused ranking, PRF2/RM3 consensus expansion, Rocchio with
+  pseudo-negatives, and KL-divergence feedback-term selection (all four
+  standalone regressions, none survives 2-/3-arm fusion under nested CV).
+  The scorers and analyzer options remain in the codebase (all opt-in,
+  zero cost when off) for the report ablation and oral defense.
 
 ## Quickstart
 
@@ -117,7 +168,11 @@ Runs the same interface-conformance tests, metrics unit tests, and full
 harness pass CI runs on every push (`.github/workflows/conformance.yml`),
 plus the additional tests this submission adds
 (`tests/test_required_components.py`,
-`tests/test_persistence_robustness.py`) — 44 tests total.
+`tests/test_persistence_robustness.py`,
+`tests/test_compression_equivalence.py`,
+`tests/test_retrieve_fusion.py`, `tests/test_build_parallel.py`) — 83
+tests total (one full-corpus equivalence check is opt-in via
+`PHASE2_FULL_CORPUS_TEST=1`).
 
 ## Where the code lives
 

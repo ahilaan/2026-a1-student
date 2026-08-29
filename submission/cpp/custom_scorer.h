@@ -112,8 +112,165 @@ std::vector<std::pair<std::string, double>> proximity_score(const InvertedIndex&
 //   3. Re-score with the original query terms at full weight plus the
 //      expansion terms at `expansion_weight` (< 1: expansion evidence is
 //      inherently less certain than the user's own words).
+//   dedup_hamming > 0 (PLAN P2 §7.1): before step 2, drop feedback docs
+//   whose 64-bit IDF-weighted SimHash is within `dedup_hamming` bits of an
+//   already-accepted feedback doc, walking further down the initial
+//   ranking to refill -- so a cluster of near-duplicate papers doesn't get
+//   its vocabulary counted feedback_docs times.
+//   final_dedup_hamming > 0 (PLAN P9): after step 3, walk the top 60 by
+//   score and multiply a doc's score by (1 - final_dedup_penalty) once per
+//   already-kept doc within that Hamming distance -- extreme-near-duplicate
+//   suppression in the final top-k only.
+//   alias_weight > 0 (PLAN P10): before step 1, expand the query with
+//   corpus-derived acronym aliases (index.aliases()) at that weight --
+//   acronym query term -> its phrase terms, and, if every phrase term of
+//   an alias is in the query, -> the acronym. Never replaces query terms.
+//   engine 1 (PLAN P11): score phases 1 and 3 with exact MaxScore top-k
+//   instead of the exhaustive dense accumulator. Returns the identical
+//   ranking (verified on the full dev set), just faster.
 std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
+                                                        double expansion_weight, int dedup_hamming = 0,
+                                                        int final_dedup_hamming = 0, double final_dedup_penalty = 0.0,
+                                                        double alias_weight = 0.0, int engine = 0);
+
+// RM3-style weighted relevance feedback (PLAN P1 §6.2). Unlike prf_score
+// (which counts feedback-doc support * IDF and gives every kept term one
+// flat expansion_weight), this builds an actual term probability
+// distribution:
+//   1. First-pass BM25 with the original query -> top `feedback_docs`
+//      internal docs WITH scores.
+//   2. Feedback-doc posterior P(d|q): stable softmax over
+//      (score_d - max_score)/temp, or -- if rank_weight -- 1/(rank_c+rank).
+//   3. Per feedback doc, Dirichlet-smoothed term model
+//      P(w|d) = (tf(w,d) + mu*P(w|C)) / (dl(d) + mu),  P(w|C) = CTF(w)/|C|.
+//   4. Relevance model P(w|R) = sum_d P(w|d) * P(d|q), normalised over the
+//      top `feedback_terms` candidates (query terms, pure-digit tokens and
+//      non-discriminating idf<=0 terms excluded from the candidate list).
+//   5. RM3 interpolation P(w|Q') = lambda_orig*P(w|Q) + (1-lambda_orig)*P(w|R),
+//      P(w|Q) = qtf(w)/|Q|. Weights are then scaled so the original-query
+//      mass equals |Q| (keeps the weighted-BM25 score magnitude stable
+//      across queries), and the final ranking is weighted BM25 over the
+//      interpolated per-term weights.
+//   rescore_pool > 0: the final weighted-BM25 pass scores only the
+//   first-pass BM25 top-`rescore_pool` documents (via the forward index)
+//   instead of every expansion term's whole postings list -- exact BM25
+//   for pooled docs, ~4x faster, used by the shipped PRF ⊕ RM3 fusion.
+std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int feedback_terms,
+                                                        double lambda_orig, double mu, double temp,
+                                                        bool rank_weight, double rank_c,
+                                                        double idf_weight = 0.0, double min_support = 0.0,
+                                                        int rescore_pool = 0);
+
+// prf2_score — the shipped heuristic prf_score with the weighted-evidence
+// knobs from PLAN P1 §6 opened up (prf_score itself stays frozen as the
+// tested fallback / ensemble member):
+//   * support_frac    : fraction of the F feedback docs a term must appear
+//                       in to be a candidate (prf_score hard-codes 0.3).
+//   * rank_weight      : weight each feedback doc's contribution to a
+//                       term's support score by 1/(rank_c+rank) instead of
+//                       counting it as 1 (rank #1 should not equal rank #F).
+//   * tf_in_doc        : multiply that per-doc contribution by
+//                       (1 + ln tf(w,d)) so a term used heavily inside a
+//                       feedback doc counts for more than a single mention.
+//   * weight_mode 0    : every selected expansion term gets the flat
+//                       expansion_weight (prf_score's behaviour).
+//   * weight_mode 1    : expansion term weight = expansion_weight *
+//                       (informativeness / max informativeness) -- the
+//                       stronger candidates get proportionally more.
+// Selection score is always (support signal) * IDF(w).
+std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int expansion_terms,
+                                                        double expansion_weight, double support_frac,
+                                                        bool rank_weight, double rank_c, bool tf_in_doc,
+                                                        int weight_mode, int rescore_pool = 0);
+
+// Shared-work combination of prf2_score and rm3_score for the shipped
+// PRF2 ⊕ RM3 reciprocal-rank fusion (submission/retrieve.py). Returns the
+// two depth-`k` rankings the RRF step consumes; each is bit-identical to
+// calling prf2_score()/rm3_score() separately with the same parameters,
+// but the analyze, the first-pass BM25 feedback set, the feedback-doc
+// forward scan and the re-score-pool forward traversal -- all shared
+// between the two arms -- are each done once rather than twice. `p_*`
+// parameters feed the heuristic arm, `r_*` the relevance-model arm;
+// rescore_pool must be > 0 and is shared by both arms.
+std::pair<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>>
+prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int k, double k1, double b,
+                      int p_feedback_docs, int p_expansion_terms, double p_expansion_weight, double p_support_frac,
+                      bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
+                      int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
+                      bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
+                      int rescore_pool);
+
+// Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
+// reranker over a BM25 top-`pool` candidate set (absent query terms
+// contribute a per-doc constant through smoothing, so QLD only makes
+// sense on a pool, not as a whole-corpus accumulator):
+//   score(d,q) = sum_t qtf(t) * log( (tf(t,d) + mu*P(t|C)) / (dl(d)+mu) )
+std::vector<std::pair<std::string, double>> qld_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, double mu, int pool);
+
+// DPH -- parameter-free DFR model (Amati; hypergeometric DFR with Popper
+// normalisation), reranker over the BM25 top-`pool` set. Per query term
+// present in d with frequency f, document length dl, collection frequency
+// F, N docs, average length avgdl:
+//   norm  = (1 - f/dl)^2 / (f + 1)
+//   w     = norm * ( f*log2( (f*avgdl/dl) * (N/F) )
+//                    + 0.5*log2( 2*pi*f*(1 - f/dl) ) )
+// summed (times qtf) over query terms. Implemented from the published
+// formula; no Terrier source consulted.
+std::vector<std::pair<std::string, double>> dph_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int pool);
+
+// PLAN P8: sequential dependence model. Reranks the top `pool` of a base
+// run (PRF if base_prf, else BM25) by adding, for each adjacent analyzed
+// query-term pair, an ordered match count (second term within
+// `ordered_window` positions AFTER the first) and an unordered match
+// count (either order, within `unordered_window`), each scored BM25-style
+// (saturating in the count, weighted by the pair's summed IDF):
+//   S(d) = base(d) + lambda_ordered*ordered(d) + lambda_unordered*unordered(d)
+// Requires the index to carry positions (build capture_positions=true).
+std::vector<std::pair<std::string, double>> sdm_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, double lambda_ordered,
+                                                        double lambda_unordered, int ordered_window,
+                                                        int unordered_window, int pool, bool base_prf,
+                                                        int prf_feedback_docs, int prf_expansion_terms,
+                                                        double prf_expansion_weight);
+
+// feedback_lab_score (post-audit endgame, Workstream C) -- experimental
+// query-expansion bench, NOT wired into retrieve.py. One entry point for
+// four expansion-term-selection methods, each optionally seeded from the
+// shipped PRF2 ⊕ RM3 fused ranking instead of first-pass BM25:
+//   method 0  RM3 relevance model            (rm3_interp final weights)
+//   method 1  prf2 heuristic support*idf
+//   method 2  KL-divergence query model: rank by P(w|F)*log(P(w|F)/P(w|C))
+//   method 3  Rocchio with pseudo-negative feedback (ranks
+//             [neg_start, neg_start+neg_docs) as negatives, weight neg_weight)
+//   method 4  PRF2/RM3 consensus: only terms in both arms' top candidates,
+//             scored by reciprocal rank product
+//   seed_mode 0  feedback = first-pass BM25 top feedback_docs
+//   seed_mode 1  feedback = PRF2 ⊕ RM3 fused top feedback_docs (second round)
+// Driven by scripts/codex_quality_c.py under repeated nested topic CV.
+std::vector<std::pair<std::string, double>> feedback_lab_score(
+        const InvertedIndex& index, const std::string& query, int k, double k1, double b, int method, int seed_mode,
+        int feedback_docs, int feedback_terms, double expansion_weight, double lambda_orig, double mu,
+        double idf_weight, double support_frac, double rank_c, int neg_start, int neg_docs, double neg_weight,
+        int rescore_pool);
+
+// DFR Bo1 (Bose-Einstein 1) query expansion (Amati, "Probability models
+// for information retrieval based on divergence from randomness", 2003;
+// PLAN P1 §6.3). For each candidate term in the pseudo-relevant set:
+//   Pn        = CTF(w) / N
+//   weight(w) = tf_x(w) * log2((1+Pn)/Pn) + log2(1+Pn)
+// where tf_x(w) is w's total frequency across the top `feedback_docs`
+// feedback docs. The top `feedback_terms` by weight are kept, weights
+// divided by the max, and the final ranking is weighted BM25 with the
+// original query terms at qtf and each expansion term at
+// expansion_weight * (weight(w)/weight_max). Implemented from the
+// published formula; not adapted from Terrier source.
+std::vector<std::pair<std::string, double>> bo1_score(const InvertedIndex& index, const std::string& query, int k,
+                                                        double k1, double b, int feedback_docs, int feedback_terms,
                                                         double expansion_weight);
 
 } // namespace sparseidx

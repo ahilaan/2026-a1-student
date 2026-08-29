@@ -26,11 +26,16 @@ PYBIND11_MODULE(_core, m) {
         .def(py::init<>())
         .def("build", &InvertedIndex::build, py::arg("doc_ids"), py::arg("texts"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
+             py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
+             py::arg("extract_aliases") = false, py::arg("alias_min_support") = 5,
              "Build the index in memory from parallel doc_id/text lists.")
         .def("build_from_path", &InvertedIndex::build_from_path, py::arg("corpus_path"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
+             py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
+             py::arg("extract_aliases") = false, py::arg("alias_min_support") = 5,
              "Stream corpus_path directly in C++ and build the index -- Python never "
              "materializes the corpus or copies it across the pybind11 boundary.")
+        .def("aliases", &InvertedIndex::aliases, "Corpus-derived acronym alias map (analyzed acronym -> phrase terms).")
         .def("save", &InvertedIndex::save, py::arg("index_dir"), py::arg("with_positions") = false,
              "Persist the index to index_dir (see index.h for the on-disk layout).")
         .def_static("load", &InvertedIndex::load, py::arg("index_dir"),
@@ -98,9 +103,99 @@ PYBIND11_MODULE(_core, m) {
              py::arg("mode") = "smooth")
         .def("prf_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
-                int expansion_terms, double expansion_weight) {
-                 return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight);
+                int expansion_terms, double expansion_weight, int dedup_hamming, int final_dedup_hamming,
+                double final_dedup_penalty, double alias_weight, int engine) {
+                 return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                  dedup_hamming, final_dedup_hamming, final_dedup_penalty, alias_weight, engine);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
-             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5);
+             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5, py::arg("dedup_hamming") = 0,
+             py::arg("final_dedup_hamming") = 0, py::arg("final_dedup_penalty") = 0.0, py::arg("alias_weight") = 0.0,
+             py::arg("engine") = 0)
+        .def("ensure_simhash", &InvertedIndex::ensure_simhash,
+             "Force construction of the per-doc 64-bit SimHash (otherwise lazy on first dedup use).")
+        .def("rm3_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,
+                double idf_weight, double min_support, int rescore_pool) {
+                 return rm3_score(idx, query, k, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
+                                  rank_weight, rank_c, idf_weight, min_support, rescore_pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 20,
+             py::arg("feedback_terms") = 50, py::arg("lambda_orig") = 0.6, py::arg("mu") = 1000.0,
+             py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
+             py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0, py::arg("rescore_pool") = 0)
+        .def("prf2_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,
+                bool tf_in_doc, int weight_mode, int rescore_pool) {
+                 return prf2_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                   support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 60,
+             py::arg("expansion_terms") = 20, py::arg("expansion_weight") = 0.25, py::arg("support_frac") = 0.3,
+             py::arg("rank_weight") = false, py::arg("rank_c") = 10.0, py::arg("tf_in_doc") = false,
+             py::arg("weight_mode") = 0, py::arg("rescore_pool") = 0)
+        .def("prf2_rm3_fusion_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int p_fd, int p_et,
+                double p_ew, double p_sf, bool p_rw, double p_rc, bool p_tid, int p_wm, int r_fd, int r_ft,
+                double r_lo, double r_mu, double r_temp, bool r_rw, double r_rc, double r_iw, double r_ms,
+                int rescore_pool) {
+                 return prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid, p_wm,
+                                              r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms, rescore_pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("p_feedback_docs") = 60,
+             py::arg("p_expansion_terms") = 30, py::arg("p_expansion_weight") = 0.20, py::arg("p_support_frac") = 0.20,
+             py::arg("p_rank_weight") = true, py::arg("p_rank_c") = 10.0, py::arg("p_tf_in_doc") = true,
+             py::arg("p_weight_mode") = 0, py::arg("r_feedback_docs") = 50, py::arg("r_feedback_terms") = 15,
+             py::arg("r_lambda_orig") = 0.5, py::arg("r_mu") = 1000.0, py::arg("r_temp") = 1.0,
+             py::arg("r_rank_weight") = false, py::arg("r_rank_c") = 60.0, py::arg("r_idf_weight") = 0.5,
+             py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500)
+        .def("bo1_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
+                int feedback_terms, double expansion_weight) {
+                 return bo1_score(idx, query, k, k1, b, feedback_docs, feedback_terms, expansion_weight);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
+             py::arg("feedback_terms") = 20, py::arg("expansion_weight") = 0.4)
+        .def("feedback_lab_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int method,
+                int seed_mode, int feedback_docs, int feedback_terms, double expansion_weight, double lambda_orig,
+                double mu, double idf_weight, double support_frac, double rank_c, int neg_start, int neg_docs,
+                double neg_weight, int rescore_pool) {
+                 return feedback_lab_score(idx, query, k, k1, b, method, seed_mode, feedback_docs, feedback_terms,
+                                           expansion_weight, lambda_orig, mu, idf_weight, support_frac, rank_c,
+                                           neg_start, neg_docs, neg_weight, rescore_pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("method") = 0,
+             py::arg("seed_mode") = 0, py::arg("feedback_docs") = 50, py::arg("feedback_terms") = 15,
+             py::arg("expansion_weight") = 0.2, py::arg("lambda_orig") = 0.5, py::arg("mu") = 1000.0,
+             py::arg("idf_weight") = 0.5, py::arg("support_frac") = 0.15, py::arg("rank_c") = 10.0,
+             py::arg("neg_start") = 400, py::arg("neg_docs") = 100, py::arg("neg_weight") = 0.25,
+             py::arg("rescore_pool") = 500)
+        .def("qld_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double mu, int pool) {
+                 return qld_score(idx, query, k, k1, b, mu, pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("mu") = 1500.0,
+             py::arg("pool") = 300)
+        .def("dph_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int pool) {
+                 return dph_score(idx, query, k, k1, b, pool);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("pool") = 300)
+        .def("sdm_score",
+             [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, double lo, double lu,
+                int ow, int uw, int pool, bool base_prf, int fF, int fM, double fw) {
+                 return sdm_score(idx, query, k, k1, b, lo, lu, ow, uw, pool, base_prf, fF, fM, fw);
+             },
+             py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("lambda_ordered") = 0.1,
+             py::arg("lambda_unordered") = 0.05, py::arg("ordered_window") = 1, py::arg("unordered_window") = 8,
+             py::arg("pool") = 100, py::arg("base_prf") = true, py::arg("prf_feedback_docs") = 60,
+             py::arg("prf_expansion_terms") = 20, py::arg("prf_expansion_weight") = 0.25)
+        .def("ensure_term_ids", &InvertedIndex::ensure_term_ids,
+             "Force construction of the numeric term-id + CTF/IDF arrays the weighted feedback "
+             "models need (otherwise lazy on first rm3_score/bo1_score call).")
+        .def("vocab_size", &InvertedIndex::vocab_size)
+        .def("total_tokens", &InvertedIndex::total_tokens);
 }

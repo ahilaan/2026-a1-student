@@ -20,11 +20,10 @@ struct TermEntry {
 // VSM, and BM25 scoring (boolean.h, vsm.h, bm25.h) all read this
 // structure through its public accessors only.
 //
-// On-disk format (index_dir/, version 2 — delta-encoded, varint-packed
-// postings; measured ~69% smaller than v1 on the full dev corpus.
-// v1, fixed 8-bytes/posting with an
-// explicit per-term offset stored in terms.bin, is superseded -- the
-// magic string changed so an old index_dir is rejected with a clear
+// On-disk format (index_dir/, version 4 — block-compressed postings, PLAN
+// P3 §8.4/§8.5 plus Phase-2 endgame C1. v3 stored an absolute first doc
+// for every block; v2 was per-posting varint gap+tf; v1 fixed 8 bytes. Each
+// bump changes the magic so an old index_dir is rejected with a clear
 // error rather than silently misread):
 //   meta.bin      magic(8) + N(u32) + vocab_size(u32) + total_tokens(u64)
 //                 + avgdl(f64) + remove_stopwords(u8) + stem(u8) + has_positions(u8)
@@ -36,12 +35,19 @@ struct TermEntry {
 //                 of postings decoded so far, since terms.bin and
 //                 postings.bin are written/read in the same order, term
 //                 by term, in lockstep (see save()/load())
-//   postings.bin  per term (df postings, doc-id ascending): df *
-//                 (varint(doc_id_gap_from_previous) + varint(tf)) --
-//                 doc_id_gap for the first posting in a term is the gap
-//                 from 0, i.e. the absolute id. Decoded back into ordinary
-//                 fixed-width Posting entries at load time, so every
-//                 scorer (bm25.cpp, vsm.cpp, boolean.cpp,
+//   postings.bin  per term, postings split into blocks of kPostingBlock
+//                 (128), doc-id ascending. Per block:
+//                   varint(first_doc_code)        block 0: absolute doc id
+//                                                 later blocks: exact delta
+//                                                 from prior block's last doc
+//                   u8(gap_bits)  u8(tf_bits)
+//                   [ (n-1) * gap_bits ]  packed (doc[i]-doc[i-1]-1)
+//                   [ n bits ]            "tf > 1" bitset
+//                   [ popcount * tf_bits ] packed (tf - 2) for tf>1 postings
+//                 then byte-aligned. tf==1 costs 1 bit; dense terms' gaps
+//                 cost ~gap_bits (a few) instead of a varint byte.
+//                 Unpacked into ordinary fixed-width Posting entries at
+//                 load, so every scorer (bm25.cpp, vsm.cpp, boolean.cpp,
 //                 custom_scorer.cpp) reads postings_for()'s uncompressed
 //                 result exactly as before -- compression is invisible
 //                 outside save()/load().
@@ -73,7 +79,9 @@ public:
     // internal doc id (assigned 0..N-1 in that same order).
     void build(const std::vector<std::string>& doc_ids,
                const std::vector<std::string>& texts,
-               bool remove_stopwords, bool stem, bool capture_positions = false);
+               bool remove_stopwords, bool stem, bool capture_positions = false,
+               bool emit_compounds = false, bool drop_compound_digits = false,
+               bool extract_aliases = false, uint32_t alias_min_support = 5);
 
     // Streams corpus_path directly (one JSON object per line, {"doc_id":
     // ..., "text": ...} — see data/README.md) and builds the index
@@ -84,7 +92,9 @@ public:
     // vectors) stays around for small in-process tests/tooling that
     // already have a corpus in memory.
     void build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
-                          bool capture_positions = false);
+                          bool capture_positions = false,
+                          bool emit_compounds = false, bool drop_compound_digits = false,
+                          bool extract_aliases = false, uint32_t alias_min_support = 5);
 
     void save(const std::string& index_dir, bool with_positions = false) const;
     static InvertedIndex load(const std::string& index_dir);
@@ -143,10 +153,74 @@ public:
     // which the term-indexed inverted structure can't answer without
     // scanning the whole vocabulary) triggers it, via ensure_forward_index().
     void ensure_forward_index() const;
-    const std::vector<std::pair<uint32_t, uint32_t>>& forward_terms(uint32_t internal_id) const {
-        return forward_index_[internal_id];
+    // A document's forward postings as a contiguous [begin,end) span of
+    // (term_id, tf) pairs, term_id ascending. The span points into one
+    // shared CSR buffer (fwd_data_), not a per-doc heap vector -- one
+    // allocation for the whole forward index instead of N. Returned by
+    // value (two pointers); iterate with a range-for exactly as before.
+    struct ForwardRow {
+        const std::pair<uint32_t, uint32_t>* b_ = nullptr;
+        const std::pair<uint32_t, uint32_t>* e_ = nullptr;
+        const std::pair<uint32_t, uint32_t>* begin() const { return b_; }
+        const std::pair<uint32_t, uint32_t>* end() const { return e_; }
+        std::size_t size() const { return static_cast<std::size_t>(e_ - b_); }
+        bool empty() const { return b_ == e_; }
+    };
+    ForwardRow forward_terms(uint32_t internal_id) const {
+        return {fwd_data_.data() + fwd_offsets_[internal_id],
+                fwd_data_.data() + fwd_offsets_[internal_id + 1]};
     }
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
+
+    // Stable numeric term IDs + the per-term collection statistics the
+    // weighted relevance-feedback models (custom_scorer.cpp's rm3_score /
+    // bo1_score) need: df, collection term frequency (CTF = sum of posting
+    // tfs), and BM25 IDF. All reconstructed at first use from the loaded
+    // postings -- none of it is persisted (PLAN P1 §6.1: "CTF ... can be
+    // reconstructed at load time, so do not persist it"). IDs are assigned
+    // in terms_ iteration order, identical to ensure_forward_index()'s, so
+    // forward_terms() ids and these arrays line up.
+    void ensure_term_ids() const;
+    uint32_t vocab_size() const { return static_cast<uint32_t>(terms_.size()); }
+    uint64_t total_tokens() const { return total_tokens_; }
+    int64_t term_id_for(const std::string& term) const;  // -1 if OOV
+    uint32_t term_df(uint32_t term_id) const { return term_df_[term_id]; }
+    uint64_t term_ctf(uint32_t term_id) const { return term_ctf_[term_id]; }
+    double term_idf(uint32_t term_id) const { return term_idf_[term_id]; }
+    // Postings for a term looked up by numeric id (mirrors postings_for()).
+    const Posting* postings_for_id(uint32_t term_id, uint32_t& count_out) const;
+
+    // 64-bit IDF-weighted SimHash per document (PLAN P2 §7.1 / P9), for
+    // near-duplicate detection in the PRF feedback set and final top-k.
+    // Built once on first use from the reconstructed forward index; not
+    // persisted. Docs within a small Hamming distance are near-identical.
+    void ensure_simhash() const;
+    uint64_t simhash(uint32_t internal_id) const { return simhash_[internal_id]; }
+
+    // PLAN P10: corpus-derived acronym aliases. Built at index time by
+    // scanning raw text for "long phrase (ACRONYM)" / "ACRONYM (long
+    // phrase)" whose initials match, kept only if >= alias_min_support
+    // documents agree. Maps an analyzed acronym token -> its analyzed
+    // phrase tokens (both directions usable at query time). Persisted
+    // compactly in aliases.bin (opt-in); empty otherwise.
+    const std::vector<std::string>* alias_for(const std::string& analyzed_term) const {
+        auto it = aliases_.find(analyzed_term);
+        return it == aliases_.end() ? nullptr : &it->second;
+    }
+    const std::unordered_map<std::string, std::vector<std::string>>& aliases() const { return aliases_; }
+
+    // Per-doc BM25 length-normalisation term K_d = k1*(1-b+b*dl/avgdl),
+    // so a matched posting's denominator is just tf + K_d (PLAN P12 §17.4).
+    // Cached for the most recently requested (k1,b); the competition
+    // scorers use one fixed pair, so this recomputes ~never after load.
+    // The required bm25.cpp path is deliberately left computing it inline.
+    const std::vector<double>& bm25_doc_denom(double k1, double b) const;
+
+    // Per-term exact upper bound on a single BM25 term contribution
+    // (IDF * max over the term's postings of tf*(k1+1)/(tf+K_d)), for
+    // MaxScore/WAND dynamic pruning (PLAN P11). Cached for the last
+    // (k1,b); indexed by term id. Not persisted.
+    const std::vector<double>& bm25_term_ub(double k1, double b) const;
 
 private:
     // VSM document-vector norms (used by doc_norm()). Computed lazily,
@@ -176,6 +250,12 @@ private:
     // into positions_/position_offsets_ in lockstep with postings_.
     void finalize_from_building(std::unordered_map<std::string, std::vector<Posting>>& building,
                                  std::unordered_map<std::string, std::vector<uint32_t>>* building_positions);
+    // PLAN P10: pick the best-supported phrase per acronym from the raw
+    // per-document votes, keep those with >= min_support document support,
+    // analyze both sides, store in aliases_.
+    void finalize_aliases(
+        const std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>>& votes,
+        uint32_t min_support);
 
     AnalyzerConfig cfg_;
     uint32_t N_ = 0;
@@ -198,7 +278,27 @@ private:
 
     mutable bool forward_built_ = false;
     mutable std::vector<std::string> id_to_term_;
-    mutable std::vector<std::vector<std::pair<uint32_t, uint32_t>>> forward_index_;  // doc -> [(term_id, tf)]
+    // Forward index in CSR form: doc d's (term_id, tf) pairs are
+    // fwd_data_[fwd_offsets_[d] .. fwd_offsets_[d+1]), term_id ascending.
+    mutable std::vector<uint64_t> fwd_offsets_;                      // N+1 entries
+    mutable std::vector<std::pair<uint32_t, uint32_t>> fwd_data_;    // sum(df) entries
+
+    mutable bool simhash_ready_ = false;
+    mutable std::vector<uint64_t> simhash_;
+
+    std::unordered_map<std::string, std::vector<std::string>> aliases_;  // analyzed acronym -> analyzed phrase tokens
+
+    mutable double denom_k1_ = -1.0, denom_b_ = -1.0;
+    mutable std::vector<double> bm25_denom_;
+    mutable double ub_k1_ = -1.0, ub_b_ = -1.0;
+    mutable std::vector<double> bm25_ub_;  // by term id
+
+    mutable bool term_ids_ready_ = false;
+    mutable std::unordered_map<std::string, uint32_t> term_to_id_;
+    mutable std::vector<uint32_t> term_df_;      // by term id
+    mutable std::vector<uint64_t> term_ctf_;     // by term id (sum of posting tfs)
+    mutable std::vector<double> term_idf_;       // by term id (BM25 smoothed IDF)
+    mutable std::vector<uint64_t> term_offset_;  // by term id: offset into postings_
 };
 
 } // namespace sparseidx

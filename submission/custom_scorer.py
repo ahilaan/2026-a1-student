@@ -81,6 +81,59 @@ def proximity_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, lambda
     return _INDEX._cpp.proximity_score(query, k, k1, b, lambda_, mode)
 
 
+def prf2_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 60,
+               expansion_terms: int = 30, expansion_weight: float = 0.2, support_frac: float = 0.2,
+               rank_weight: bool = True, rank_c: float = 10.0, tf_in_doc: bool = True,
+               weight_mode: int = 0, rescore_pool: int = 0) -> List[Tuple[str, float]]:
+    """The heuristic PRF with weighted feedback evidence
+    (submission/cpp/custom_scorer.cpp prf2_score): each feedback doc's vote
+    for a candidate term is weighted by 1/(rank_c+rank) instead of a flat
+    count, and damped by 1+ln tf(w,d). Slightly unstable on its own, but a
+    stronger first arm than prf_score for the shipped PRF2 ⊕ RM3 fusion —
+    see CODEX_AUDIT_LOG.md D.7 and retrieve.py."""
+    _require_index()
+    return _INDEX._cpp.prf2_score(query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                  support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool)
+
+
+def rm3_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 20,
+              feedback_terms: int = 50, lambda_orig: float = 0.6, mu: float = 1000.0, temp: float = 1.0,
+              rank_weight: bool = False, rank_c: float = 60.0, idf_weight: float = 0.0,
+              min_support: float = 0.0, rescore_pool: int = 0) -> List[Tuple[str, float]]:
+    """RM3-style weighted relevance feedback (submission/cpp/custom_scorer.cpp
+    rm3_score). Builds an actual P(w|R) term distribution from the pseudo-
+    relevant set with a Dirichlet document model (including the smoothed
+    background for feedback docs where a candidate term is absent — see the
+    Codex audit) and re-scores with weighted BM25. Used by retrieve.py only
+    as the second arm of the shipped PRF ⊕ RM3 reciprocal-rank fusion; its
+    errors are complementary to the heuristic prf_score."""
+    _require_index()
+    return _INDEX._cpp.rm3_score(query, k, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
+                                 rank_weight, rank_c, idf_weight, min_support, rescore_pool)
+
+
+def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
+                          p_feedback_docs: int = 60, p_expansion_terms: int = 30,
+                          p_expansion_weight: float = 0.20, p_support_frac: float = 0.20,
+                          p_rank_weight: bool = True, p_rank_c: float = 10.0, p_tf_in_doc: bool = True,
+                          p_weight_mode: int = 0, r_feedback_docs: int = 50, r_feedback_terms: int = 15,
+                          r_lambda_orig: float = 0.5, r_mu: float = 1000.0, r_temp: float = 1.0,
+                          r_rank_weight: bool = False, r_rank_c: float = 60.0, r_idf_weight: float = 0.5,
+                          r_min_support: float = 0.15, rescore_pool: int = 500,
+                          ) -> Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]:
+    """Shared-work combination of prf2_score + rm3_score for the shipped
+    PRF2 ⊕ RM3 fusion (submission/retrieve.py). Returns
+    ``(prf2_ranking, rm3_ranking)`` — each byte-identical to the separate
+    call, but the analyze, first-pass BM25 feedback set, feedback-doc
+    forward scan and re-score-pool traversal shared by the two arms are
+    each done once. `rescore_pool` is shared and must be > 0."""
+    _require_index()
+    return _INDEX._cpp.prf2_rm3_fusion_score(
+        query, k, k1, b, p_feedback_docs, p_expansion_terms, p_expansion_weight, p_support_frac,
+        p_rank_weight, p_rank_c, p_tf_in_doc, p_weight_mode, r_feedback_docs, r_feedback_terms,
+        r_lambda_orig, r_mu, r_temp, r_rank_weight, r_rank_c, r_idf_weight, r_min_support, rescore_pool)
+
+
 def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 10,
               expansion_terms: int = 10, expansion_weight: float = 0.5) -> List[Tuple[str, float]]:
     """Pseudo-relevance feedback / query expansion (Rocchio-style):
