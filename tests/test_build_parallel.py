@@ -64,3 +64,18 @@ def test_parallel_build_repeatable(tmp_path):
     a = _build_hash(corpus, (tmp_path / "a"), 4)
     b = _build_hash(corpus, (tmp_path / "b"), 4)
     assert a == b
+
+
+def test_mmap_and_heap_ingestion_are_byte_identical(tmp_path):
+    """build_from_path() mmaps the corpus where it can and heap-reads it
+    otherwise (SPIDX_NO_MMAP forces the fallback). Both must produce the
+    identical index."""
+    corpus = tmp_path / "corpus.jsonl"
+    _write_corpus(str(corpus))
+    ref = _build_hash(corpus, (tmp_path / "mmap"), 4)
+    os.environ["SPIDX_NO_MMAP"] = "1"
+    try:
+        got = _build_hash(corpus, (tmp_path / "heap"), 4)
+    finally:
+        del os.environ["SPIDX_NO_MMAP"]
+    assert got == ref

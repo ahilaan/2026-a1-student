@@ -473,9 +473,36 @@ Opt-in `SPIDX_BUILD_PROFILE=1` per-phase profiler → stderr.
 |---|---:|
 | audit baseline | ~18 s |
 | + StemCache (1 worker) | ~11 s |
-| + 4 workers + fast read | **~6.5 s** |
+| + 4 workers + fast read | **~5 s** |
 
-**Net build time ~18 → ~6.5 s (−64 %)**, index byte-identical.
+**Net build time ~18 → ~5 s (−72 %)**, index byte-identical.
+
+### I.1 Bounded build memory (whole-file read → mmap + `string_view`)
+
+The fast-read step above slurped the corpus into a `std::string` **and**
+copied it again into a `vector<string>` of lines; those plus the 4 shard
+maps put peak `build_index()` RSS at **~3.1× corpus** (624 MB for
+TREC-COVID at 4 workers) — a problem for a held-out corpus several times
+larger.
+
+Fixed: `mmap` the corpus (POSIX; `SPIDX_NO_MMAP` / any mmap failure →
+one heap read), index non-blank lines as `(offset,length)` spans
+(16 B/doc, **not** a per-line copy), workers touch the bytes only through
+`std::string_view`, and the corpus + span index are `release()`d before
+the shard merge; each shard's containers are freed as they drain.
+`parse_json_string` / `find_field_value_start` now take `string_view`.
+
+| corpus (× TREC-COVID) | docs | index | **peak build RSS (4 workers)** |
+|---:|---:|---:|---:|
+| 1× (199 MB) | 171 K | 16.9 MB | 624 → **421 MB** |
+| 3× (598 MB) | 514 K | 48.7 MB | **1.09 GB** |
+| 6× (1.20 GB) | 1.03 M | 96.1 MB | **2.05 GB** |
+
+Linear: **peak RSS ≈ 1.7 × corpus_bytes + ~80 MB** → ~1.8 GB at 5×,
+~3.5 GB at 10×, ~6.9 GB at 20× — comfortably under 8 GB for any corpus
+this assignment could plausibly use (the held-out set is the same
+CORD-19 collection, a different *topic* set). mmap and heap-read paths
+give a byte-identical index (`tests/test_build_parallel.py`).
 
 ## J. Post-audit endgame — four quality experiments vs the 0.7501 fusion
 

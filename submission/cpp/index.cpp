@@ -697,6 +697,9 @@ struct CorpusBytes {
 
     explicit CorpusBytes(const std::string& path) {
 #ifdef SPIDX_HAVE_MMAP
+        // SPIDX_NO_MMAP forces the heap-read path (e.g. to sidestep a
+        // filesystem where mmap misbehaves); the built index is identical.
+        if (std::getenv("SPIDX_NO_MMAP") != nullptr) { load_heap(path); return; }
         fd_ = ::open(path.c_str(), O_RDONLY);
         if (fd_ >= 0) {
             struct stat st{};
@@ -715,6 +718,9 @@ struct CorpusBytes {
             fd_ = -1;
         }
 #endif
+        load_heap(path);
+    }
+    void load_heap(const std::string& path) {
         std::ifstream f(path, std::ios::binary);
         if (!f) throw std::runtime_error("InvertedIndex::build_from_path: cannot open " + path);
         f.seekg(0, std::ios::end);
