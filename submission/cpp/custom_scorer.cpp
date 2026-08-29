@@ -406,7 +406,7 @@ void accumulate_bm25(const InvertedIndex& index, const std::unordered_map<std::s
 
 std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
-                                                        double expansion_weight) {
+                                                        double expansion_weight, int dedup_hamming) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
@@ -435,11 +435,35 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
 
     int fb_k = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
     if (fb_k == 0) return {};
-    std::partial_sort(initial.begin(), initial.begin() + fb_k, initial.end(),
-                       [](const auto& a, const auto& b) {
-                           if (a.second != b.second) return a.second > b.second;
-                           return a.first < b.first;
-                       });
+
+    const auto score_cmp = [](const std::pair<uint32_t, double>& a, const std::pair<uint32_t, double>& b) {
+        if (a.second != b.second) return a.second > b.second;
+        return a.first < b.first;
+    };
+
+    // Select the fb_k feedback docs. Default: the top fb_k by score.
+    // dedup_hamming > 0 (PLAN P2 §7.1): walk further down the ranking and
+    // skip any doc whose 64-bit SimHash is within `dedup_hamming` of an
+    // already-accepted feedback doc, so a cluster of near-duplicate papers
+    // contributes its vocabulary once, not fb_k times.
+    std::vector<uint32_t> fb_docs;
+    fb_docs.reserve(fb_k);
+    if (dedup_hamming <= 0) {
+        std::partial_sort(initial.begin(), initial.begin() + fb_k, initial.end(), score_cmp);
+        for (int i = 0; i < fb_k; ++i) fb_docs.push_back(initial[i].first);
+    } else {
+        index.ensure_simhash();
+        const int scan = std::min<int>(static_cast<int>(initial.size()), std::max(fb_k * 6, fb_k + 60));
+        std::partial_sort(initial.begin(), initial.begin() + scan, initial.end(), score_cmp);
+        for (int i = 0; i < scan && static_cast<int>(fb_docs.size()) < fb_k; ++i) {
+            const uint64_t h = index.simhash(initial[i].first);
+            bool dup = false;
+            for (uint32_t a : fb_docs)
+                if (__builtin_popcountll(h ^ index.simhash(a)) <= dedup_hamming) { dup = true; break; }
+            if (!dup) fb_docs.push_back(initial[i].first);
+        }
+    }
+    fb_k = static_cast<int>(fb_docs.size());
 
     // ---- Phase 2: candidate expansion terms from the feedback set. ----
     // Distinct-feedback-doc count, not summed raw term frequency: a term
@@ -451,8 +475,8 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
     // a topically important expansion term).
     index.ensure_forward_index();
     std::unordered_map<uint32_t, uint32_t> feedback_doc_count;  // term_id -> # feedback docs containing it
-    for (int i = 0; i < fb_k; ++i) {
-        for (auto& term_tf : index.forward_terms(initial[i].first)) {
+    for (uint32_t doc : fb_docs) {
+        for (auto& term_tf : index.forward_terms(doc)) {
             feedback_doc_count[term_tf.first] += 1;
         }
     }

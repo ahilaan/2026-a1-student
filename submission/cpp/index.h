@@ -171,6 +171,13 @@ public:
     // Postings for a term looked up by numeric id (mirrors postings_for()).
     const Posting* postings_for_id(uint32_t term_id, uint32_t& count_out) const;
 
+    // 64-bit IDF-weighted SimHash per document (PLAN P2 §7.1 / P9), for
+    // near-duplicate detection in the PRF feedback set and final top-k.
+    // Built once on first use from the reconstructed forward index; not
+    // persisted. Docs within a small Hamming distance are near-identical.
+    void ensure_simhash() const;
+    uint64_t simhash(uint32_t internal_id) const { return simhash_[internal_id]; }
+
 private:
     // VSM document-vector norms (used by doc_norm()). Computed lazily,
     // once, on first use -- NOT unconditionally in build() (that would
@@ -222,6 +229,9 @@ private:
     mutable bool forward_built_ = false;
     mutable std::vector<std::string> id_to_term_;
     mutable std::vector<std::vector<std::pair<uint32_t, uint32_t>>> forward_index_;  // doc -> [(term_id, tf)]
+
+    mutable bool simhash_ready_ = false;
+    mutable std::vector<uint64_t> simhash_;
 
     mutable bool term_ids_ready_ = false;
     mutable std::unordered_map<std::string, uint32_t> term_to_id_;

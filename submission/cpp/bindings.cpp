@@ -100,11 +100,14 @@ PYBIND11_MODULE(_core, m) {
              py::arg("mode") = "smooth")
         .def("prf_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
-                int expansion_terms, double expansion_weight) {
-                 return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight);
+                int expansion_terms, double expansion_weight, int dedup_hamming) {
+                 return prf_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                  dedup_hamming);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 10,
-             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5)
+             py::arg("expansion_terms") = 10, py::arg("expansion_weight") = 0.5, py::arg("dedup_hamming") = 0)
+        .def("ensure_simhash", &InvertedIndex::ensure_simhash,
+             "Force construction of the per-doc 64-bit SimHash (otherwise lazy on first dedup use).")
         .def("rm3_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,

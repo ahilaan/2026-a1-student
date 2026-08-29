@@ -59,6 +59,8 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 5c | 2026-08-29 | P5 | RRF fusion prf ⊕ {bm25, dph, qld} various weights | ≤0.7256 | ≤−0.0058 | — | — | 19.05 | REJECT (every mix drags PRF down — same as the old BM25/VSM fusion) | no |
 | 7a | 2026-08-29 | P7 | compound analyzer (COVID-19 → covid,19,#covid19) | 0.6744 | −0.0570 | — | — | 21.70 | REJECT (BM25 −0.025, PRF −0.057, +2.6 MB index) | no |
 | 7b | 2026-08-29 | P7 | compound + drop_compound_digits | 0.6921 | −0.0393 | — | — | 21.58 | REJECT (still well below, still +2.5 MB) | no |
+| 2a | 2026-08-29 | P2 | PRF feedback-set SimHash dedup (hamming 2/3/4/6/8) | ≤0.7133 | ≤−0.0181 | — | — | 19.05 | REJECT (distinct-doc term count already handles dups; removing docs adds drift) | no |
+| 2b | 2026-08-29 | P2 | adaptive PRF gating — feature analysis | — | — | — | — | — | REJECT (no first-pass feature separates the 15 hurt topics from the 28 helped: meanidf 2.57 vs 2.54, margin 0.16 vs 0.15) | no |
 
 ---
 
@@ -72,7 +74,34 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 - Self-check: shipped `prf` config through the harness reproduces the
   baseline exactly (delta 0, ranking identical).
 
-### P1 — weighted RM3 + Bo1  ⏳ in progress
+## Overall quality finding (P1 / P2 / P5 / P7)
+
+Every quality lever the plan proposed has been implemented and tested
+against the frozen 0.7314 heuristic PRF, and **none of them clears it on
+the released 50-topic dev set**:
+
+| lever | best | verdict |
+|---|---:|---|
+| P1 textbook RM3 / Bo1 | 0.69 / 0.66 | worse than PRF; often worse than plain BM25 |
+| P1 RM3 + IDF-lift + support gate | 0.71 | closes the gap, still loses |
+| P1 prf2 (rank-weighted + tf-damped heuristic) | 0.7411 | narrow unstable peak, held-out CV ~neutral — kept for ensemble, not shipped |
+| P2 feedback SimHash dedup | 0.71 | worse (distinct-doc term count already covers the dup hazard) |
+| P2 adaptive PRF gating | — | no first-pass feature predicts help vs hurt |
+| P5 QLD / DPH rerankers | 0.53 / 0.63 | below plain BM25 |
+| P5 RRF fusion PRF ⊕ {BM25,DPH,QLD} | ≤0.7256 | every mix drags PRF down |
+| P7 compound analyzer | 0.67–0.69 | adds noise + 2.6 MB |
+
+**Conclusion:** the shipped tuned-BM25 + heuristic-PRF is at (or within
+noise of) the classical sparse-retrieval nDCG@10 ceiling for this dev set.
+The plan's central bet — a stronger feedback / reranking stack — does not
+pay off on TREC-COVID. The compression bet (P3) does. Remaining leaderboard
+upside is the efficiency modifier (P11/P12) and the already-banked size
+component. All rejected scorers stay in the codebase as candidate ensemble
+members for a possible P14 blend, but the frozen 0.7314 scorer ships.
+
+---
+
+### P1 — weighted RM3 + Bo1
 
 **Infrastructure shipped:** `InvertedIndex::ensure_term_ids()` — stable numeric
 term IDs + per-term `df` / `CTF` / BM25 `IDF` arrays + `postings_for_id()`,

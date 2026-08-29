@@ -160,7 +160,8 @@ def make_scorer(cpp, name: str, params: dict) -> Callable[[str, int], List[Tuple
         fd = p.get("feedback_docs", SHIP["feedback_docs"])
         et = p.get("expansion_terms", SHIP["expansion_terms"])
         ew = p.get("expansion_weight", SHIP["expansion_weight"])
-        return lambda q, k: cpp.prf_score(q, k, k1, b, fd, et, ew)
+        dh = int(p.get("dedup_hamming", 0))
+        return lambda q, k: cpp.prf_score(q, k, k1, b, fd, et, ew, dh)
     if name == "rm3":
         return _rm3_scorer(cpp, p)
     if name == "bo1":

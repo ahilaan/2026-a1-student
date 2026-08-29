@@ -600,6 +600,36 @@ void InvertedIndex::ensure_forward_index() const {
     forward_built_ = true;
 }
 
+namespace {
+uint64_t splitmix64(uint64_t x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+}  // namespace
+
+void InvertedIndex::ensure_simhash() const {
+    if (simhash_ready_) return;
+    ensure_forward_index();  // forward_index_ + term ids/idf
+
+    simhash_.assign(N_, 0);
+    for (uint32_t d = 0; d < N_; ++d) {
+        double acc[64] = {0.0};
+        for (const auto& tt : forward_index_[d]) {
+            const uint64_t h = splitmix64(tt.first);
+            const double w = term_idf_[tt.first] * (1.0 + std::log(static_cast<double>(tt.second)));
+            for (int bit = 0; bit < 64; ++bit)
+                acc[bit] += ((h >> bit) & 1ull) ? w : -w;
+        }
+        uint64_t sig = 0;
+        for (int bit = 0; bit < 64; ++bit)
+            if (acc[bit] >= 0.0) sig |= (1ull << bit);
+        simhash_[d] = sig;
+    }
+    simhash_ready_ = true;
+}
+
 void InvertedIndex::ensure_doc_norms() const {
     if (doc_norms_ready_) return;
     doc_norms_.assign(N_, 0.0);

@@ -112,9 +112,14 @@ std::vector<std::pair<std::string, double>> proximity_score(const InvertedIndex&
 //   3. Re-score with the original query terms at full weight plus the
 //      expansion terms at `expansion_weight` (< 1: expansion evidence is
 //      inherently less certain than the user's own words).
+//   dedup_hamming > 0 (PLAN P2 §7.1): before step 2, drop feedback docs
+//   whose 64-bit IDF-weighted SimHash is within `dedup_hamming` bits of an
+//   already-accepted feedback doc, walking further down the initial
+//   ranking to refill -- so a cluster of near-duplicate papers doesn't get
+//   its vocabulary counted feedback_docs times.
 std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
-                                                        double expansion_weight);
+                                                        double expansion_weight, int dedup_hamming = 0);
 
 // RM3-style weighted relevance feedback (PLAN P1 §6.2). Unlike prf_score
 // (which counts feedback-doc support * IDF and gives every kept term one
