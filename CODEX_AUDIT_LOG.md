@@ -393,3 +393,81 @@ a wide margin at 5.35 ms); no bonus for being > ~2× faster.
   lower-capacity variant is a consistent negative.
 - prf2 stand-alone drift gate — prf2 now ships *inside* the fusion where
   RM3 already complements its drift; a separate gate is moot.
+
+---
+
+## H. Post-audit endgame — efficiency (ranking-invariant)
+
+The audit's E.2 "not pursued" list (shared first-pass BM25, CSR forward
+index) was re-opened as an explicit efficiency workstream now that
+build-time and query-latency both feed the leaderboard modifier. Every
+change here is byte-for-byte ranking-invariant — `ranking_sha256`
+`e10e36ef…` unchanged, full-harness `.trec` identical to
+`runs/codex_audit/c6_full.trec`, nDCG@10 0.7501 / MAP@10 0.0195 unchanged.
+
+### H.1 Shared-work PRF2 ⊕ RM3 fusion pass — **SHIP**
+
+`custom_scorer.cpp::prf2_rm3_fusion_score()` runs the analyze, the
+first-pass BM25 + `partial_sort` feedback set, the feedback-doc forward
+scan and the 500-doc re-score-pool traversal **once**, returning both
+depth-100 rankings; `retrieve()` keeps the identical Python `_rrf_fuse`.
+The separate `prf2_score` / `rm3_score` stay for the ablations and are
+asserted byte-equal to the combined arms on every dev topic
+(`tests/test_retrieve_fusion.py`). Also swapped the per-query
+`unordered_map<term_id,double>` weight lookup in the pool re-score
+(≈30 K probes/query) for a dense generation-stamped array
+(`TermWeightScratch`), and skip the `tf*k1p1 / tf+Kd` arithmetic for the
+~80 % of forward terms in neither weight set.
+
+### H.2 CSR forward index — **SHIP**
+
+`ensure_forward_index()` built `vector<vector<pair>>` (N tiny heap
+allocations). Replaced with CSR: one `uint64` offsets array + one
+contiguous `(term_id, tf)` buffer, filled by count / prefix-sum / scatter
+in term-id order (row order preserved, so simhash and every feedback/pool
+scan are unchanged). `forward_terms()` returns a `{begin,end}` span; call
+sites keep their range-for.
+
+| stage (codex_benchmark 30×, median-rep-mean) | ms | p95 ms |
+|---|---:|---:|
+| audit baseline (two separate arm calls) | 5.60 | 7.6 |
+| + H.1 shared passes | 4.05 | — |
+| + H.1 dense weight lookup | 3.10 | 4.3 |
+| + H.2 CSR forward index | 2.32 | 3.0 |
+| + skip non-weight-set arithmetic | **2.19** | **2.8** |
+
+**Net query latency 5.60 → 2.19 ms (−61 %)**, ranking byte-identical.
+
+Precompute of `(tf·(k1+1))/(tf+Kd)` per forward entry at load — **not
+shipped**: forces `w·(num/den)` in place of `(w·num)/den` (a float
+re-association that changes the ranking) for a sub-0.05 ms gain (num/den
+now computed only for the ~30 hits/doc) at ~32 MB extra resident.
+
+## I. Post-audit endgame — build time (ranking-invariant)
+
+Profiled `build_from_path()` on the full dev corpus (171 332 docs,
+19.4 M tokens): Porter stemming inside `tokenize()` was 65 %,
+`std::getline` 20 %, all single-threaded. Three changes, byte-identical
+index (docids/doclen/meta/postings/terms hashes; identical across
+1/2/3/4/8 workers and repeat runs — `tests/test_build_parallel.py`):
+
+1. **`StemCache`** — surface-form → stem memo threaded through
+   `tokenize()` from the build path only (~100× more tokens stemmed than
+   distinct surface forms). tokenize 13.1 → 5.0 s.
+2. **Deterministic N-worker build** — slurp corpus, split into contiguous
+   doc-id ranges, tokenize+accumulate each on its own `std::thread` into a
+   shard with GLOBAL doc ids, concatenate shards in range order (every
+   term's list globally ascending, no sort, no scheduling dependence).
+   `min(4, hardware_concurrency)`; `SPIDX_BUILD_THREADS` overrides;
+   < 2000 docs stays serial. `setup.py` `-pthread` on non-Windows.
+3. **Whole-file read + hand split on `\n`** — read 3.0 → 0.9 s.
+
+Opt-in `SPIDX_BUILD_PROFILE=1` per-phase profiler → stderr.
+
+| | full-harness "Index build time" |
+|---|---:|
+| audit baseline | ~18 s |
+| + StemCache (1 worker) | ~11 s |
+| + 4 workers + fast read | **~6.5 s** |
+
+**Net build time ~18 → ~6.5 s (−64 %)**, index byte-identical.

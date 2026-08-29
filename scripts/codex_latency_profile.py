@@ -26,16 +26,21 @@ def bench(fn, reps=25):
 
 P2 = lambda t: cpp.prf2_score(t, 100, 2.4, 0.6, 60, 30, 0.2, 0.2, True, 10.0, True, 0, 500)
 RM = lambda t: cpp.rm3_score(t, 100, 2.4, 0.6, 50, 15, 0.5, 1000.0, 1.0, False, 60.0, 0.5, 0.15, 500)
+COMB = lambda t: cpp.prf2_rm3_fusion_score(
+    t, 100, 2.4, 0.6, 60, 30, 0.2, 0.2, True, 10.0, True, 0, 50, 15, 0.5, 1000.0, 1.0, False, 60.0, 0.5, 0.15, 500)
 
 print("median ms/query over 25 reps:")
-print(f"  analyze only            : {bench(lambda t: cpp.analyze(t)):.3f}")
-print(f"  bm25 first-pass k=200   : {bench(lambda t: cpp.bm25_score(t, 200, 2.4, 0.6)):.3f}")
-print(f"  prf2 pooled  (arm 1)    : {bench(P2):.3f}")
-print(f"  rm3 pooled   (arm 2)    : {bench(RM):.3f}")
-print(f"  arm1 + arm2 (no fuse)   : {bench(lambda t: (P2(t), RM(t))):.3f}")
-print(f"  full fusion (RRF merge) : {bench(lambda t: R._rrf_fuse(P2(t), RM(t), 10)):.3f}")
+print(f"  analyze only                 : {bench(lambda t: cpp.analyze(t)):.3f}")
+print(f"  bm25 first-pass k=200        : {bench(lambda t: cpp.bm25_score(t, 200, 2.4, 0.6)):.3f}")
+print(f"  prf2 pooled  (arm 1, alone)  : {bench(P2):.3f}")
+print(f"  rm3 pooled   (arm 2, alone)  : {bench(RM):.3f}")
+print(f"  arm1 + arm2 SEPARATE calls   : {bench(lambda t: (P2(t), RM(t))):.3f}")
+print(f"  COMBINED shared-work pass    : {bench(COMB):.3f}")
 
-# rm3/prf2 without pooled rescore (full scan) for comparison
-P2f = lambda t: cpp.prf2_score(t, 100, 2.4, 0.6, 60, 30, 0.2, 0.2, True, 10.0, True, 0, 0)
-RMf = lambda t: cpp.rm3_score(t, 100, 2.4, 0.6, 50, 15, 0.5, 1000.0, 1.0, False, 60.0, 0.5, 0.15, 0)
-print(f"\n  arm1 + arm2 UNPOOLED    : {bench(lambda t: (P2f(t), RMf(t))):.3f}  (pooled saves ~this - pooled)")
+
+def _fused(t):
+    p, r = COMB(t)
+    return R._rrf_fuse(p, r, 10)
+
+
+print(f"  COMBINED + Python RRF merge  : {bench(_fused):.3f}   (== shipped retrieve())")
