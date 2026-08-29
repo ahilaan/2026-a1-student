@@ -793,18 +793,32 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
     // ---- relevance model P(w|R) = sum_d P(w|d) P(d|q) ----
     index.ensure_forward_index();  // also ensures term ids / CTF
     const double C = static_cast<double>(index.total_tokens());
-    std::unordered_map<uint32_t, double> pwr;             // term_id -> unnormalised P(w|R)
+    // Factor the Dirichlet model into a document-specific observed-TF
+    // part and one collection-background part shared by every candidate:
+    //
+    //   sum_d P(d|q) * (tf(w,d) + mu*P(w|C)) / (dl(d)+mu)
+    // = sum_d P(d|q) * tf(w,d)/(dl(d)+mu)
+    //   + P(w|C) * sum_d P(d|q) * mu/(dl(d)+mu).
+    //
+    // Iterating only a document's forward terms is important for speed,
+    // but the previous implementation also added the background only in
+    // documents where w was present.  That silently omitted the smoothed
+    // contribution from every feedback document with tf(w,d)==0.  The
+    // factorisation below includes those absent-term contributions in
+    // O(total feedback-document terms + candidate terms), rather than
+    // O(feedback documents * vocabulary).
+    std::unordered_map<uint32_t, double> pwr_observed;    // term_id -> sum_d P(d|q)*tf/(dl+mu)
     std::unordered_map<uint32_t, uint32_t> doc_support;   // term_id -> # feedback docs containing it
+    double background_mass = 0.0;                        // sum_d P(d|q)*mu/(dl+mu)
     for (int i = 0; i < F; ++i) {
         const uint32_t doc = initial[i].first;
         const double dl = static_cast<double>(index.doc_length(doc));
         const double denom = dl + mu;
         const double wd = pdq[i];
+        background_mass += wd * mu / denom;
         for (auto& term_tf : index.forward_terms(doc)) {
             const uint32_t tid = term_tf.first;
-            const double pwc = static_cast<double>(index.term_ctf(tid)) / C;
-            const double pwd = (static_cast<double>(term_tf.second) + mu * pwc) / denom;
-            pwr[tid] += wd * pwd;
+            pwr_observed[tid] += wd * static_cast<double>(term_tf.second) / denom;
             doc_support[tid] += 1;
         }
     }
@@ -819,8 +833,8 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
         ? std::max(1u, static_cast<uint32_t>(std::ceil(min_support * F)))
         : 1u;
     std::vector<std::pair<uint32_t, double>> cands;
-    cands.reserve(pwr.size());
-    for (auto& kv : pwr) {
+    cands.reserve(pwr_observed.size());
+    for (auto& kv : pwr_observed) {
         if (doc_support[kv.first] < min_sup) continue;
         const std::string& s = index.term_for_id(kv.first);
         if (s.size() <= 1) continue;
@@ -828,7 +842,9 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
         if (is_all_digits(s)) continue;
         const double idf = index.term_idf(kv.first);
         if (idf <= 0.0) continue;
-        double sel = kv.second;
+        const double pwc = static_cast<double>(index.term_ctf(kv.first)) / C;
+        const double pwr = kv.second + pwc * background_mass;
+        double sel = pwr;
         if (idf_weight > 0.0) sel *= std::pow(idf, idf_weight);
         cands.emplace_back(kv.first, sel);
     }
@@ -1104,6 +1120,13 @@ std::vector<std::pair<std::string, double>> dph_score(const InvertedIndex& index
         for (size_t i = 0; i < qterms.size(); ++i) {
             const double f = tf[i];
             if (f <= 0.0) continue;
+            // At f==dl, x=(1-f/dl) is zero.  Although the literal
+            // expression below contains x^2*log2(x) (0 * -inf), its
+            // continuous limit is exactly zero.  A document consisting
+            // entirely of one query term therefore contributes 0, not
+            // NaN.  f>dl is impossible for valid postings, and shares
+            // the defensive zero-limit branch.
+            if (f >= dl) continue;
             const double F = static_cast<double>(index.term_ctf(qterms[i].first));
             const double norm = (1.0 - f / dl) * (1.0 - f / dl) / (f + 1.0);
             const double inner = f * std::log2((f * avgdl / dl) * (N / F)) +

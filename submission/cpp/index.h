@@ -20,8 +20,9 @@ struct TermEntry {
 // VSM, and BM25 scoring (boolean.h, vsm.h, bm25.h) all read this
 // structure through its public accessors only.
 //
-// On-disk format (index_dir/, version 3 — block-compressed postings, PLAN
-// P3 §8.4/§8.5. v2 was per-posting varint gap+tf; v1 fixed 8 bytes. Each
+// On-disk format (index_dir/, version 4 — block-compressed postings, PLAN
+// P3 §8.4/§8.5 plus Phase-2 endgame C1. v3 stored an absolute first doc
+// for every block; v2 was per-posting varint gap+tf; v1 fixed 8 bytes. Each
 // bump changes the magic so an old index_dir is rejected with a clear
 // error rather than silently misread):
 //   meta.bin      magic(8) + N(u32) + vocab_size(u32) + total_tokens(u64)
@@ -36,7 +37,9 @@ struct TermEntry {
 //                 by term, in lockstep (see save()/load())
 //   postings.bin  per term, postings split into blocks of kPostingBlock
 //                 (128), doc-id ascending. Per block:
-//                   varint(first_doc_id)          absolute
+//                   varint(first_doc_code)        block 0: absolute doc id
+//                                                 later blocks: exact delta
+//                                                 from prior block's last doc
 //                   u8(gap_bits)  u8(tf_bits)
 //                   [ (n-1) * gap_bits ]  packed (doc[i]-doc[i-1]-1)
 //                   [ n bits ]            "tf > 1" bitset

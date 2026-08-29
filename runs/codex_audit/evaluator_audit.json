@@ -1,0 +1,82 @@
+{
+  "recorded_at_utc": "2026-08-29T18:32:13.613757+00:00",
+  "git_commit": "4208588",
+  "status": "PASS_WITH_LOCAL_HELPER_FINDINGS",
+  "official_quality_contract": {
+    "ndcg_at_10_weight": 0.7,
+    "map_at_10_weight": 0.1,
+    "efficiency_modifier_nominal_range": [
+      -0.1,
+      0.1
+    ],
+    "index_size_score_range": [
+      0.0,
+      0.1
+    ]
+  },
+  "checks": {
+    "dcg_hand_example": true,
+    "ndcg_hand_example": true,
+    "map10_hand_example": true,
+    "duplicate_defense": true,
+    "missing_qrels_topic_scores_zero": true,
+    "topic_folds_are_complete_and_disjoint": true
+  },
+  "hand_examples": {
+    "dcg": {
+      "expected": 3.5,
+      "actual": 3.5
+    },
+    "ndcg": {
+      "expected": 0.9639404333166532,
+      "actual": 0.9639404333166532
+    },
+    "map_at_10": {
+      "expected": 0.11333333333333333,
+      "actual": 0.11333333333333333
+    }
+  },
+  "public_qrels": {
+    "topics": 50,
+    "judgments": 66336,
+    "relevance_histogram": {
+      "-1": 2,
+      "0": 41661,
+      "1": 10456,
+      "2": 14217
+    },
+    "negative_judgments": [
+      {
+        "qid": "38",
+        "doc_id": "9hbib8b3",
+        "relevance": -1
+      },
+      {
+        "qid": "50",
+        "doc_id": "svo94kuo",
+        "relevance": -1
+      }
+    ],
+    "note": "The trusted harness passes negative grades through exponential nDCG gain; neither negative judgment occurs in the frozen baseline top ten."
+  },
+  "topic_fold_sizes_seed_764": [
+    10,
+    10,
+    10,
+    10,
+    10
+  ],
+  "local_efficiency_helper": {
+    "probes_equal_build_and_query_ratio": {
+      "0.0": 0.1,
+      "0.5": 0.05,
+      "1.0": 0.0,
+      "2.0": -0.1,
+      "3.0": -0.2,
+      "5.0": -0.30000000000000004
+    },
+    "within_documented_bounds": false,
+    "classification": "IMPLEMENTATION_BUG_FOUND",
+    "scope": "Local projection helper only; staff aggregation is absent and may use a recalibrated curve."
+  }
+}

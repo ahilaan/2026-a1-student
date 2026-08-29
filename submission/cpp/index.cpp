@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -13,18 +14,20 @@ namespace sparseidx {
 
 namespace {
 
-// v3 (PLAN P3 §8.4/§8.5): block-compressed postings. Each term's postings
-// are split into fixed-size blocks; per block we store the first doc id as
-// a varint, then bit-pack the remaining doc-id gaps at the block's
-// max-gap width, an n-bit "tf > 1" bitset, and the exceptional (tf - 2)
-// values bit-packed at their own width. tf == 1 (72% of postings on the
-// dev corpus) then costs exactly one bit instead of a whole varint byte,
-// and dense terms' tiny gaps cost ~4 bits instead of a full byte. v2
-// (per-posting varint gap + varint tf) and v1 (fixed 8 bytes) are
-// superseded on disk; the in-memory Posting array every scorer sees is
-// unchanged. Bumping the magic rejects an old index_dir with a clear
-// error rather than silently misreading it.
-constexpr char kMagic[8] = {'S', 'P', 'I', 'D', 'X', '0', '0', '3'};
+// v4 (Phase-2 endgame C1, extending PLAN P3 §8.4/§8.5): block-compressed
+// postings. Each term's postings are split into fixed-size blocks. Block 0
+// stores its first doc id as an absolute varint; every later block stores
+// the exact positive delta from the preceding block's last doc. The rest
+// of each block bit-packs its internal doc-id gaps at the block's max-gap
+// width, an n-bit "tf > 1" bitset, and the exceptional (tf - 2) values at
+// their own width. tf == 1 (72% of postings on the dev corpus) then costs
+// exactly one bit instead of a whole varint byte, and dense terms' tiny
+// gaps cost ~4 bits instead of a full byte. v3 used an absolute first-doc
+// varint for every block; v2 used per-posting varint gap+tf; v1 used fixed
+// 8-byte postings. The in-memory Posting array every scorer sees remains
+// unchanged. Bumping the magic rejects an old index_dir with a clear error
+// rather than silently misreading it.
+constexpr char kMagic[8] = {'S', 'P', 'I', 'D', 'X', '0', '0', '4'};
 constexpr uint32_t kPostingBlock = 128;
 
 int bit_width(uint32_t x) {
@@ -91,16 +94,19 @@ struct BitReader {
 
 uint32_t read_varint_buf(const uint8_t* buf, size_t size, size_t& pos) {
     uint32_t value = 0;
-    int shift = 0;
-    while (true) {
+    for (int byte_index = 0; byte_index < 5; ++byte_index) {
         if (pos >= size)
             throw std::runtime_error("InvertedIndex::load: truncated file (varint past end)");
         const uint8_t byte = buf[pos++];
-        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
-        if (!(byte & 0x80)) break;
-        shift += 7;
+        // A uint32 varint has at most four payload bits in byte five.
+        // Checking before the shift also avoids undefined shifts for a
+        // malicious continuation sequence longer than five bytes.
+        if (byte_index == 4 && (byte & 0xF0) != 0)
+            throw std::runtime_error("InvertedIndex::load: corrupt file (varint overflow)");
+        value |= static_cast<uint32_t>(byte & 0x7F) << (7 * byte_index);
+        if (!(byte & 0x80)) return value;
     }
-    return value;
+    throw std::runtime_error("InvertedIndex::load: corrupt file (varint overflow)");
 }
 
 // Block bit-packing for a plain uint32 array (doc lengths, and any other
@@ -840,11 +846,10 @@ void InvertedIndex::ensure_doc_norms() const {
 }
 
 void InvertedIndex::save(const std::string& index_dir, bool with_positions) const {
-    // v2: delta-encoded, varint-packed postings (Section 1.13's
-    // recommended first compression scheme) -- see index.h's on-disk
-    // format comment for the exact
-    // layout. Confined to this function and load() below;
-    // postings_for()'s contract to callers is unaffected either way.
+    // v4: block-packed postings with a term-absolute first block and
+    // cross-block first-doc deltas -- see index.h's on-disk format comment
+    // for the exact layout. The codec is confined to this function and
+    // load() below; postings_for()'s contract is unaffected.
     bool persist_positions = with_positions && has_positions_;
     {
         std::ofstream f;
@@ -977,7 +982,14 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
                 const int tf_bits = bit_width(max_tf);
 
                 blockbuf.clear();
-                append_varint(blockbuf, blk[0].doc);
+                // Block 0 remains term-absolute. Later block starts are
+                // exact deltas from the preceding block's final posting;
+                // unlike the packed intra-block gaps, this value is not
+                // biased by one.
+                const uint32_t first_doc_code =
+                    base == 0 ? blk[0].doc
+                              : blk[0].doc - postings_[entry.offset + base - 1].doc;
+                append_varint(blockbuf, first_doc_code);
                 blockbuf.push_back(static_cast<char>(gap_bits));
                 blockbuf.push_back(static_cast<char>(tf_bits));
 
@@ -1173,7 +1185,19 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
             bool first_posting = true;
             for (uint32_t base = 0; base < df; base += kPostingBlock) {
                 const uint32_t n = std::min<uint32_t>(kPostingBlock, df - base);
-                const uint32_t first_doc = read_varint_buf(pbuf, psize, pos);
+                const uint32_t first_doc_code = read_varint_buf(pbuf, psize, pos);
+                uint32_t first_doc = first_doc_code;
+                if (base != 0) {
+                    // Cross-block deltas must be positive and their exact
+                    // addition must fit uint32. Check before arithmetic so
+                    // corrupt input cannot wrap into a plausible doc id.
+                    if (first_doc_code == 0 ||
+                        first_doc_code > std::numeric_limits<uint32_t>::max() - prev_doc)
+                        throw std::runtime_error(
+                            "InvertedIndex::load: corrupt postings.bin (invalid first-doc delta for term '" +
+                            term + "')");
+                    first_doc = prev_doc + first_doc_code;
+                }
                 if (pos + 2 > psize)
                     throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block header)");
                 const int gap_bits = static_cast<uint8_t>(pbuf[pos++]);

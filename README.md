@@ -17,9 +17,10 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   shipped config).
 - **Indexer**: an inverted index built by streaming `corpus.jsonl`
   directly in C++ (no full-corpus materialization in Python), persisted
-  in a block-compressed on-disk format (v3): per-block bit-packed doc-id
-  gaps with an implicit `tf = 1` (one bit, not a varint byte, for ~73% of
-  postings), fixed-width-docid detection, bit-packed doc lengths, and a
+  in a block-compressed on-disk format (v4): cross-block first-doc deltas,
+  per-block bit-packed doc-id gaps with an implicit `tf = 1` (one bit, not
+  a varint byte, for ~73% of postings), fixed-width-docid detection,
+  bit-packed doc lengths, and a
   lexicographically-sorted front-coded vocabulary. **19.0 MB on the full
   dev corpus, down from 32.2 MB (−41%)**, with byte-identical ranking
   output before/after (`tests/test_compression_equivalence.py`).
@@ -55,7 +56,7 @@ Phase 2 work is tracked in `PHASE2_EXPERIMENT_LOG.md` (every attempt,
 shipped or rejected, with `runs/phase2/*.json` records) against the plan
 in `PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md`. Summary:
 
-- **Shipped:** the v3 block-compressed index format (32.2 → 19.0 MB,
+- **Shipped:** the v4 block-compressed index format (32.2 → 19.0 MB,
   ranking-invariant) and a precomputed per-doc BM25 length term (query
   ~6 → ~4.2 ms, bit-exact).
 - **Tested and rejected** (all fail to clear the tuned BM25+PRF baseline

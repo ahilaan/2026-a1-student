@@ -3,6 +3,9 @@ __pycache__/
 .pytest_cache/
 runs/*
 !runs/phase2/
+!runs/codex_audit/
+runs/codex_audit/*
+!runs/codex_audit/*.json
 data/full/
 .DS_Store
 *.egg-info/

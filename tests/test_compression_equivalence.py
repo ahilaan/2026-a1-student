@@ -1,6 +1,6 @@
 """
 tests/test_compression_equivalence.py — PLAN P3 §8.9 acceptance tests for
-the block-compressed persistence format (postings.bin v3 and any later
+the block-compressed persistence format (postings.bin v4 and any later
 vocab/doclen/docid codec changes): a fresh-process load of a saved index
 must reproduce byte-identical in-memory postings and identical ranked
 output + numerically equal scores, and repeated builds must be
