@@ -50,6 +50,8 @@ size band, **1 MB less ≈ +0.00183 leaderboard ≈ +0.0026 nDCG-equivalent**.
 | 1b | 2026-08-29 | P1 | rm3_sweep_rsj (RM3 + IDF-lift + support gate) | 0.7102 | −0.0212 | −0.0518 | 0.04 | 32.23 | REJECT (IDF-lift + gate close the gap but still lose) | no |
 | 1c | 2026-08-29 | P1 | rm3_sweep_bo1 (DFR Bo1) | 0.6624 | −0.0690 | −0.0993 | 0.00 | 32.23 | REJECT (below plain BM25) | no |
 | 1d | 2026-08-29 | P1 | prf2_sweep_coarse (heuristic + rank-wt doc support + within-doc tf) | 0.7395 | +0.0082 | −0.0122* | 0.28* | 32.23 | investigating (fine sweep + tight CV pending) | maybe |
+| 1e | 2026-08-29 | P1 | prf2_sweep_fine (F60 M30-35 w0.15-0.22 sup0.2 rankwt tfdmp) | 0.7411 | +0.0098 | −0.0091 | 0.44 | 32.23 | MEDIUM-WEAK (full-dev + MAP both up, held-out ~neutral) | pending |
+| 3a | 2026-08-29 | P3 | postings.bin v3 block codec (bit-packed gaps + implicit tf=1) | 0.7314 | +0.0000 | — | — | **21.77** | quality-invariant (rankings byte-identical) | **SHIP** |
 
 ---
 
@@ -83,10 +85,33 @@ Adding an IDF exponent + support gate to RM3 closes most of the gap
 The live candidate is **`prf2`**: keeping the heuristic's selection but
 (a) weighting each feedback doc's vote by `1/(rank_c+rank)` instead of a
 flat count, and (b) damping it by `1+ln tf(w,d)` — i.e. exactly the two
-deficiencies the plan §6 calls out. Coarse best `F=60, M=30, w=0.20,
-support_frac=0.2, rank_weight, tf_in_doc, flat weights` → full-dev
-**0.7395 / MAP 0.0192** (both up). Nested CV over the full coarse grid is
-only ~neutral (dev set is noisy at 50 topics — same story as the original
-PRF tuning); a tight fine sweep + neighbourhood CV is running to decide
-ship / reject.
+deficiencies the plan §6 calls out. Fine-sweep best `F=60, M=35, w=0.15,
+rank_c=20, support_frac=0.2, rank_weight, tf_in_doc, flat weights` →
+full-dev **0.7411 / MAP 0.0192** (both up). Neighbourhood nested CV is
+~neutral (mean dNDCG −0.009, pos-frac 0.44) — the 50-topic dev set is too
+noisy at nDCG@10 granularity to confirm a +0.01 gain, exactly as with the
+original PRF tuning ("no clear effect", cv_std 0.072). Deferred: revisit
+as an ensemble member / after P12 makes re-sweeps cheap. Not shipped yet.
+
+### P3 — persisted-index compression  ⏳ in progress
+
+**P3a — postings.bin v3 block codec (SHIPPED).** postings.bin was 83.6% of
+the index (26.95 MB): per posting a varint doc-gap (avg 1.2 B) + a varint
+tf (always ≥1 B, but 72.6% of tfs are exactly 1). v3 splits each term's
+postings into blocks of 128 and, per block, stores `varint(first_doc)` +
+`u8 gap_bits` + `u8 tf_bits` + bit-packed `(gap-1)` values + an n-bit
+"tf>1" bitset + bit-packed `(tf-2)` exceptions. Result:
+
+| file | v2 | v3 |
+|---|---:|---:|
+| postings.bin | 26,950,250 | 16,491,960 |
+| **total index** | **32,226,981** | **21,768,691** |
+
+−10.46 MB (−32%), **rankings byte-identical** (full-dev TREC run diff is
+empty), scores equal to 1e-9. Build 20.0→17.3 s, load 0.87→0.54 s, query
+6.0→4.0 ms — all incidental wins from a smaller file. Tests:
+`tests/test_compression_equivalence.py` (toy roundtrip + determinism +
+high-tf/large-gap edge cases; opt-in full-corpus check with
+`PHASE2_FULL_CORPUS_TEST=1`). Milestone "<24 MB" reached; next: terms.bin
+front-coding + doclen/docids codecs toward ≤18–19 MB.
 

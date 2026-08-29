@@ -11,12 +11,87 @@ namespace sparseidx {
 
 namespace {
 
-// v2: delta-encoded doc ids + varint-packed postings (Section 1.13's
-// recommended first compression scheme). v1 (fixed 8-byte-per-posting,
-// still what's in memory / what every scorer sees) is superseded on
-// disk; bumping the magic means an old-format index_dir is rejected
-// with a clear error rather than silently misread.
-constexpr char kMagic[8] = {'S', 'P', 'I', 'D', 'X', '0', '0', '2'};
+// v3 (PLAN P3 §8.4/§8.5): block-compressed postings. Each term's postings
+// are split into fixed-size blocks; per block we store the first doc id as
+// a varint, then bit-pack the remaining doc-id gaps at the block's
+// max-gap width, an n-bit "tf > 1" bitset, and the exceptional (tf - 2)
+// values bit-packed at their own width. tf == 1 (72% of postings on the
+// dev corpus) then costs exactly one bit instead of a whole varint byte,
+// and dense terms' tiny gaps cost ~4 bits instead of a full byte. v2
+// (per-posting varint gap + varint tf) and v1 (fixed 8 bytes) are
+// superseded on disk; the in-memory Posting array every scorer sees is
+// unchanged. Bumping the magic rejects an old index_dir with a clear
+// error rather than silently misreading it.
+constexpr char kMagic[8] = {'S', 'P', 'I', 'D', 'X', '0', '0', '3'};
+constexpr uint32_t kPostingBlock = 128;
+
+int bit_width(uint32_t x) {
+    int n = 0;
+    while (x) { ++n; x >>= 1; }
+    return n;
+}
+
+// LSB-first bit packer appending into a std::string.
+struct BitWriter {
+    std::string& out;
+    uint64_t acc = 0;
+    int nbits = 0;
+    explicit BitWriter(std::string& o) : out(o) {}
+    void put(uint32_t val, int width) {
+        if (width <= 0) return;
+        const uint64_t mask = width >= 64 ? ~0ull : ((1ull << width) - 1);
+        acc |= (static_cast<uint64_t>(val) & mask) << nbits;
+        nbits += width;
+        while (nbits >= 8) {
+            out.push_back(static_cast<char>(acc & 0xFF));
+            acc >>= 8;
+            nbits -= 8;
+        }
+    }
+    void flush() {
+        if (nbits > 0) {
+            out.push_back(static_cast<char>(acc & 0xFF));
+            acc = 0;
+            nbits = 0;
+        }
+    }
+};
+
+// LSB-first bit reader over a byte range; reads past `end` as zero bytes
+// (callers bound the number of bits by the block layout they wrote).
+struct BitReader {
+    const uint8_t* p;
+    const uint8_t* end;
+    uint64_t acc = 0;
+    int nbits = 0;
+    uint32_t get(int width) {
+        if (width <= 0) return 0;
+        while (nbits < width) {
+            acc |= static_cast<uint64_t>(p < end ? *p : 0u) << nbits;
+            ++p;
+            nbits += 8;
+        }
+        const uint32_t mask = width >= 32 ? ~0u : ((1u << width) - 1);
+        const uint32_t v = static_cast<uint32_t>(acc) & mask;
+        acc >>= width;
+        nbits -= width;
+        return v;
+    }
+};
+
+uint32_t read_varint_buf(const uint8_t* buf, size_t size, size_t& pos) {
+    uint32_t value = 0;
+    int shift = 0;
+    while (true) {
+        if (pos >= size)
+            throw std::runtime_error("InvertedIndex::load: truncated postings.bin (varint past end of file)");
+        const uint8_t byte = buf[pos++];
+        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
+        if (!(byte & 0x80)) break;
+        shift += 7;
+    }
+    return value;
+}
 
 void write_u8(std::ofstream& f, uint8_t v) { f.write(reinterpret_cast<const char*>(&v), sizeof(v)); }
 void write_u32(std::ofstream& f, uint32_t v) { f.write(reinterpret_cast<const char*>(&v), sizeof(v)); }
@@ -75,23 +150,12 @@ std::string read_str(std::ifstream& f) {
 // tf and doc-id gaps once postings are delta-encoded) cost 1 byte
 // instead of the fixed 4; a handful of large gaps still round-trip
 // correctly, just at up to 5 bytes for the full uint32_t range.
-void write_varint(std::ofstream& f, uint32_t v) {
+void append_varint(std::string& out, uint32_t v) {
     while (v >= 0x80) {
-        write_u8(f, static_cast<uint8_t>(v & 0x7F) | 0x80);
+        out.push_back(static_cast<char>((v & 0x7F) | 0x80));
         v >>= 7;
     }
-    write_u8(f, static_cast<uint8_t>(v));
-}
-uint32_t read_varint(std::ifstream& f) {
-    uint32_t value = 0;
-    int shift = 0;
-    while (true) {
-        uint8_t byte = read_u8(f);
-        value |= static_cast<uint32_t>(byte & 0x7F) << shift;
-        if (!(byte & 0x80)) break;
-        shift += 7;
-    }
-    return value;
+    out.push_back(static_cast<char>(v));
 }
 
 void open_out(std::ofstream& f, const std::string& path) {
@@ -537,28 +601,50 @@ void InvertedIndex::save(const std::string& index_dir, bool with_positions) cons
         // terms.bin no longer stores each term's offset (derivable at
         // load time from cumulative df, since terms are read in the same
         // order their postings are written below); postings.bin stores
-        // each term's postings delta-encoded (doc-id gaps, ascending
-        // since postings are built in doc order) and varint-packed
-        // (small gaps/tfs cost 1 byte instead of a fixed 4). Both files
-        // are written in ONE pass over terms_ so the N-th terms.bin
-        // entry always lines up with the N-th postings.bin run,
-        // regardless of unordered_map's internal bucket order (which
-        // writing the two files from two separate iterations could not
-        // have guaranteed to agree on).
+        // each term's postings block-compressed (see the kMagic comment
+        // and read_postings_v3() in load()). Both files are written in ONE
+        // pass over terms_ so the N-th terms.bin entry always lines up
+        // with the N-th postings.bin run, regardless of unordered_map's
+        // internal bucket order (which writing the two files from two
+        // separate iterations could not have guaranteed to agree on).
         std::ofstream terms_f, postings_f;
         open_out(terms_f, index_dir + "/terms.bin");
         open_out(postings_f, index_dir + "/postings.bin");
+        std::string blockbuf;
+        std::string bits;
         for (auto& kv : terms_) {
             const TermEntry& entry = kv.second;
             write_str(terms_f, kv.first);
             write_u32(terms_f, entry.df);
 
-            uint32_t prev_doc = 0;
-            for (uint32_t i = 0; i < entry.df; ++i) {
-                const Posting& p = postings_[entry.offset + i];
-                write_varint(postings_f, p.doc - prev_doc);
-                write_varint(postings_f, p.tf);
-                prev_doc = p.doc;
+            for (uint32_t base = 0; base < entry.df; base += kPostingBlock) {
+                const uint32_t n = std::min<uint32_t>(kPostingBlock, entry.df - base);
+                const Posting* blk = &postings_[entry.offset + base];
+
+                uint32_t max_gap = 0, max_tf = 0;
+                for (uint32_t i = 1; i < n; ++i)
+                    max_gap = std::max(max_gap, blk[i].doc - blk[i - 1].doc - 1);
+                for (uint32_t i = 0; i < n; ++i)
+                    if (blk[i].tf >= 2) max_tf = std::max(max_tf, blk[i].tf - 2);
+                const int gap_bits = bit_width(max_gap);
+                const int tf_bits = bit_width(max_tf);
+
+                blockbuf.clear();
+                // header: first doc id (varint) + gap width + tf width
+                append_varint(blockbuf, blk[0].doc);
+                blockbuf.push_back(static_cast<char>(gap_bits));
+                blockbuf.push_back(static_cast<char>(tf_bits));
+
+                bits.clear();
+                BitWriter bw(bits);
+                for (uint32_t i = 1; i < n; ++i) bw.put(blk[i].doc - blk[i - 1].doc - 1, gap_bits);
+                for (uint32_t i = 0; i < n; ++i) bw.put(blk[i].tf >= 2 ? 1u : 0u, 1);
+                for (uint32_t i = 0; i < n; ++i)
+                    if (blk[i].tf >= 2) bw.put(blk[i].tf - 2, tf_bits);
+                bw.flush();
+                blockbuf.append(bits);
+
+                postings_f.write(blockbuf.data(), static_cast<std::streamsize>(blockbuf.size()));
             }
         }
     }
@@ -621,42 +707,80 @@ InvertedIndex InvertedIndex::load(const std::string& index_dir) {
         // running length of idx.postings_ before each term's postings
         // are decoded and appended (identical semantics to the old
         // stored-offset field, just computed instead of read). Each
-        // term's df postings are delta-decoded (doc-id gap + varint tf)
-        // back into ordinary fixed-width Posting entries, so every
-        // scorer downstream (bm25.cpp, vsm.cpp, boolean.cpp,
-        // custom_scorer.cpp) is completely unaware compression happened
-        // at all -- postings_for()'s contract is unchanged.
-        std::ifstream terms_f, postings_f;
+        // term's blocks are unpacked back into ordinary fixed-width
+        // Posting entries, so every scorer downstream (bm25.cpp, vsm.cpp,
+        // boolean.cpp, custom_scorer.cpp) is completely unaware
+        // compression happened -- postings_for()'s contract is unchanged.
+        std::ifstream terms_f;
         open_in(terms_f, index_dir + "/terms.bin");
-        open_in(postings_f, index_dir + "/postings.bin");
+
+        // postings.bin is read whole into memory: the block codec needs
+        // random-ish bit access and this is well under the memory budget
+        // (tens of MB); load time is not a graded metric.
+        std::string pdata;
+        {
+            std::ifstream pf;
+            open_in(pf, index_dir + "/postings.bin");
+            pf.seekg(0, std::ios::end);
+            std::streamoff psize = pf.tellg();
+            pf.seekg(0, std::ios::beg);
+            if (psize < 0) throw std::runtime_error("InvertedIndex::load: cannot size postings.bin");
+            pdata.resize(static_cast<size_t>(psize));
+            if (psize > 0) pf.read(&pdata[0], psize);
+            if (!pf) throw std::runtime_error("InvertedIndex::load: short read on postings.bin");
+        }
+        const uint8_t* pbuf = reinterpret_cast<const uint8_t*>(pdata.data());
+        const size_t psize = pdata.size();
+        size_t pos = 0;
+
         idx.terms_.reserve(vocab_size);
-        idx.postings_.reserve(idx.total_tokens_);  // upper bound: postings <= token occurrences
+        // reserve an upper bound so postings_.data() never moves mid-load
+        // (offsets are recorded as we go); postings <= token occurrences.
+        idx.postings_.reserve(idx.total_tokens_);
+
         for (uint32_t i = 0; i < vocab_size; ++i) {
             std::string term = read_str(terms_f);
             uint32_t df = read_u32(terms_f);
             uint64_t offset = idx.postings_.size();
 
             uint32_t prev_doc = 0;
-            for (uint32_t j = 0; j < df; ++j) {
-                uint32_t gap = read_varint(postings_f);
-                uint32_t tf = read_varint(postings_f);
-                uint32_t doc = prev_doc + gap;
-                // Corruption checks: doc ids within one term must be
-                // strictly increasing (each term has at most one posting
-                // per doc by construction; a gap of 0 past the first
-                // posting, or wraparound from a corrupted gap making
-                // doc <= prev_doc, both indicate a corrupt/truncated
-                // file rather than legitimate data), and every doc id
-                // must be a valid internal id for this index.
-                if ((j > 0 && doc <= prev_doc) || doc >= idx.N_)
-                    throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (doc id " +
-                                              std::to_string(doc) + " out of order or out of range for term '" +
-                                              term + "')");
-                if (tf == 0)
-                    throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (tf=0 for term '" + term +
-                                              "', doc id " + std::to_string(doc) + ")");
-                idx.postings_.push_back(Posting{doc, tf});
-                prev_doc = doc;
+            bool first_posting = true;
+            for (uint32_t base = 0; base < df; base += kPostingBlock) {
+                const uint32_t n = std::min<uint32_t>(kPostingBlock, df - base);
+                const uint32_t first_doc = read_varint_buf(pbuf, psize, pos);
+                if (pos + 2 > psize)
+                    throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block header)");
+                const int gap_bits = static_cast<uint8_t>(pbuf[pos++]);
+                const int tf_bits = static_cast<uint8_t>(pbuf[pos++]);
+                if (gap_bits > 32 || tf_bits > 32)
+                    throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (bit width > 32)");
+
+                BitReader br{pbuf + pos, pbuf + psize};
+                std::vector<uint32_t> docs(n);
+                docs[0] = first_doc;
+                for (uint32_t j = 1; j < n; ++j)
+                    docs[j] = docs[j - 1] + 1 + br.get(gap_bits);
+                std::vector<uint8_t> is_exc(n);
+                uint32_t exc = 0;
+                for (uint32_t j = 0; j < n; ++j) { is_exc[j] = static_cast<uint8_t>(br.get(1)); exc += is_exc[j]; }
+
+                const uint64_t total_bits =
+                    static_cast<uint64_t>(gap_bits) * (n - 1) + n + static_cast<uint64_t>(tf_bits) * exc;
+                const size_t block_bytes = static_cast<size_t>((total_bits + 7) / 8);
+                if (pos + block_bytes > psize)
+                    throw std::runtime_error("InvertedIndex::load: truncated postings.bin (block body)");
+
+                for (uint32_t j = 0; j < n; ++j) {
+                    const uint32_t doc = docs[j];
+                    const uint32_t tf = is_exc[j] ? (2 + br.get(tf_bits)) : 1;
+                    if (doc >= idx.N_ || (!first_posting && doc <= prev_doc))
+                        throw std::runtime_error("InvertedIndex::load: corrupt postings.bin (doc id " +
+                                                  std::to_string(doc) + " out of order/range for term '" + term + "')");
+                    idx.postings_.push_back(Posting{doc, tf});
+                    prev_doc = doc;
+                    first_posting = false;
+                }
+                pos += block_bytes;
             }
             idx.terms_.emplace(std::move(term), TermEntry{df, offset});
         }

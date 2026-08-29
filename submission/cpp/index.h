@@ -20,11 +20,9 @@ struct TermEntry {
 // VSM, and BM25 scoring (boolean.h, vsm.h, bm25.h) all read this
 // structure through its public accessors only.
 //
-// On-disk format (index_dir/, version 2 — delta-encoded, varint-packed
-// postings; measured ~69% smaller than v1 on the full dev corpus.
-// v1, fixed 8-bytes/posting with an
-// explicit per-term offset stored in terms.bin, is superseded -- the
-// magic string changed so an old index_dir is rejected with a clear
+// On-disk format (index_dir/, version 3 — block-compressed postings, PLAN
+// P3 §8.4/§8.5. v2 was per-posting varint gap+tf; v1 fixed 8 bytes. Each
+// bump changes the magic so an old index_dir is rejected with a clear
 // error rather than silently misread):
 //   meta.bin      magic(8) + N(u32) + vocab_size(u32) + total_tokens(u64)
 //                 + avgdl(f64) + remove_stopwords(u8) + stem(u8) + has_positions(u8)
@@ -36,12 +34,17 @@ struct TermEntry {
 //                 of postings decoded so far, since terms.bin and
 //                 postings.bin are written/read in the same order, term
 //                 by term, in lockstep (see save()/load())
-//   postings.bin  per term (df postings, doc-id ascending): df *
-//                 (varint(doc_id_gap_from_previous) + varint(tf)) --
-//                 doc_id_gap for the first posting in a term is the gap
-//                 from 0, i.e. the absolute id. Decoded back into ordinary
-//                 fixed-width Posting entries at load time, so every
-//                 scorer (bm25.cpp, vsm.cpp, boolean.cpp,
+//   postings.bin  per term, postings split into blocks of kPostingBlock
+//                 (128), doc-id ascending. Per block:
+//                   varint(first_doc_id)          absolute
+//                   u8(gap_bits)  u8(tf_bits)
+//                   [ (n-1) * gap_bits ]  packed (doc[i]-doc[i-1]-1)
+//                   [ n bits ]            "tf > 1" bitset
+//                   [ popcount * tf_bits ] packed (tf - 2) for tf>1 postings
+//                 then byte-aligned. tf==1 costs 1 bit; dense terms' gaps
+//                 cost ~gap_bits (a few) instead of a varint byte.
+//                 Unpacked into ordinary fixed-width Posting entries at
+//                 load, so every scorer (bm25.cpp, vsm.cpp, boolean.cpp,
 //                 custom_scorer.cpp) reads postings_for()'s uncompressed
 //                 result exactly as before -- compression is invisible
 //                 outside save()/load().
