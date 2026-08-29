@@ -492,17 +492,20 @@ one heap read), index non-blank lines as `(offset,length)` spans
 the shard merge; each shard's containers are freed as they drain.
 `parse_json_string` / `find_field_value_start` now take `string_view`.
 
-| corpus (× TREC-COVID) | docs | index | **peak build RSS (4 workers)** |
+| corpus (× TREC-COVID) | docs | index | **peak build RSS (4 workers, isolated proc)** |
 |---:|---:|---:|---:|
-| 1× (199 MB) | 171 K | 16.9 MB | 624 → **421 MB** |
-| 3× (598 MB) | 514 K | 48.7 MB | **1.09 GB** |
-| 6× (1.20 GB) | 1.03 M | 96.1 MB | **2.05 GB** |
+| 1× (199 MB) | 171 K | 16.9 MB | 624 → **425 MB** (2.1×) |
+| 3× (598 MB) | 514 K | 48.7 MB | **1.09 GB** (1.8×) |
+| 6× (1.20 GB) | 1.03 M | 96.1 MB | **2.05 GB** (1.7×) |
 
-Linear: **peak RSS ≈ 1.7 × corpus_bytes + ~80 MB** → ~1.8 GB at 5×,
-~3.5 GB at 10×, ~6.9 GB at 20× — comfortably under 8 GB for any corpus
-this assignment could plausibly use (the held-out set is the same
-CORD-19 collection, a different *topic* set). mmap and heap-read paths
-give a byte-identical index (`tests/test_build_parallel.py`).
+Linear fit (`scripts/codex_build_report.py scale`): **peak RSS ≈ 1.63 ×
+corpus_MB + 100 MB** → ~1.8 GB at 5×, ~3.4 GB at 10×, ~6.6 GB at a 4 GB
+corpus (~20×). Comfortably under 8 GB for any corpus this assignment
+could plausibly use — the held-out set is the same CORD-19 collection, a
+different *topic* set, so real peak is ~425 MB. (If a corpus > ~4.5 GB
+ever appeared, `madvise(MADV_DONTNEED)` on consumed mmap regions +
+streaming shards would drop the slope toward 1×.) mmap and heap-read
+paths give a byte-identical index (`tests/test_build_parallel.py`).
 
 ## J. Post-audit endgame — four quality experiments vs the 0.7501 fusion
 
@@ -572,3 +575,42 @@ score"* — and the audit's §39 materiality bar (a change under ~300 KB
 does not move the class-relative, bucketed size score), **nothing shipped
 in K.** The index stays at 16,887,659 B, already under the size threshold
 with margin (audit §C / G).
+
+## L. Final clean-room validation (pre-merge)
+
+Fresh `python3.12 -m venv` → `pip install -r requirements.txt` (no cached
+wheels) → `cd submission && python setup.py build_ext --inplace` (no
+cached `.so`), on **Ubuntu 24.04.1 / GCC 13.3.0 / Python 3.12.3 / glibc
+2.39** — matching the assignment's stated grading machine. (Docker
+itself was unavailable in the work environment; this venv reproduces the
+Dockerfile's build steps on the same toolchain.)
+
+- **Linked libraries** (`ldd submission/_core*.so`): `libstdc++`,
+  `libm`, `libgcc_s`, `libc`, `ld-linux` only — no undeclared / unusual
+  libraries. Compile flags: `-O2 -Wall -fPIC -fvisibility=hidden
+  -std=c++17 -pthread` — **no `-march=native`, no AVX/BMI intrinsics**
+  (`__builtin_popcountll` in the non-shipped SimHash path lowers to a
+  libgcc call on baseline x86-64). `-pthread` on glibc ≥ 2.34 links
+  nothing extra (pthread is in libc).
+- **Worker count**: default `min(4, hardware_concurrency())` → **4** on
+  this 14-core box (verified via `SPIDX_BUILD_PROFILE`); the held-out
+  grader has 4 cores. `SPIDX_BUILD_THREADS` overrides; < 2000 docs serial.
+- **Determinism**: 3 consecutive `build_index()` runs → identical index
+  hash; identical across 1/2/4/8 workers and mmap vs `SPIDX_NO_MMAP`.
+- **Grader-exact flow** (`harness.run_harness` = `build_index()` in one
+  process, then `load_index()` + `retrieve()` in a second): nDCG@10
+  **0.7501**, MAP@10 **0.0195**, MRR 0.9367, P@10 0.822.
+- **Tests**: 84 passed, 1 skipped; `PHASE2_FULL_CORPUS_TEST=1`
+  compression-equivalence + parallel-build + mmap-fallback: 10 passed.
+
+### Final report metrics (`scripts/codex_build_report.py`)
+
+| | value |
+|---|---|
+| index size | 16,887,659 B (16.89 MB) |
+| `build_index()` wall | ~4–5 s (4 workers) |
+| **`build_index()` peak RSS** | **425 MB** (2.1× corpus); ≈ 1.63 × corpus_MB + 100 MB, < 8 GB to a ~4.5 GB corpus |
+| `load_index()` wall | ~0.6 s |
+| query latency (30×50, in-process) | mean 2.2 ms · **p50 2.2 · p95 2.85 · p99 3.4** · max 3.9 ms |
+| query-process steady RSS | ~260 MB |
+| full-harness "Mean query latency" | ~2.5–3 ms (adds the harness's per-query bookkeeping) |

@@ -52,14 +52,17 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
 
 On the released dev set (`data/full/`): **nDCG@10 = 0.7501, MAP@10 =
 0.0195, P@10 = 0.822, MRR = 0.9367**, index size ≈ 16.9 MB (16,887,659
-bytes), index build ≈ 5 s, mean query latency ≈ 2.2 ms (30× warm
-benchmark). The two fusion arms run as one shared C++ pass
-(`prf2_rm3_fusion_score`) — one first-pass BM25, one feedback scan, one
-re-score-pool traversal — whose two rankings are byte-identical to
-running the arms separately; the index build splits across 4 worker
-threads with a surface-form→stem cache. (MAP@10's small absolute value is
-expected — every dev topic has 100+ judged-relevant documents, capping
-the metric's own ceiling at ≈0.027; see the experiment log.)
+bytes), index build ≈ 5 s (peak RSS ≈ 425 MB), `load_index` ≈ 0.6 s,
+query latency mean ≈ 2.2 ms / p95 ≈ 2.9 ms (30× warm benchmark). The two
+fusion arms run as one shared C++ pass (`prf2_rm3_fusion_score`) — one
+first-pass BM25, one feedback scan, one re-score-pool traversal — whose
+two rankings are byte-identical to running the arms separately; the index
+build `mmap`s the corpus and splits across 4 worker threads with a
+surface-form→stem cache, at a peak RSS of ≈ 1.6 × corpus bytes (well
+under 8 GB for corpora far larger than TREC-COVID). (MAP@10's small
+absolute value is expected — every dev topic has 100+ judged-relevant
+documents, capping the metric's own ceiling at ≈0.027; see the experiment
+log.)
 
 ### Phase 2 (competition round)
 
@@ -78,8 +81,9 @@ records) against `PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md` and
   the shared-work `prf2_rm3_fusion_score` pass + a CSR forward index +
   dense generation-stamped weight lookup (mean query latency **5.4 → 2.2
   ms**); a surface-form→stem cache, a deterministic 4-worker build, and a
-  whole-file corpus read (index build **~18 → ~6.5 s**, index
-  byte-identical).
+  `mmap` + `string_view` corpus ingestion (index build **~18 → ~5 s**,
+  peak build RSS **624 → 425 MB**, index byte-identical across worker
+  counts and mmap/heap paths).
 - **Tested and rejected** (none clears the fusion baseline on held-out
   topics): weighted RM3 / DFR Bo1 alone, an IDF-lifted relevance model,
   QLD and DPH rerankers, wider RRF ensembles, feedback-set / final-ranking
