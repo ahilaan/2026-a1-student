@@ -25,8 +25,8 @@ ranking_sha256   e10e36ef9f9d2695dc6e7ef4bd68d4dfc1070acb007570141383e60521c9992
 core_sha256      86593bced70dae4c3230d247f43fc8d9f8225e665a5f2ad23bf377d7a0185605
 TREC-COVID (data/full, 50 dev topics)   nDCG@10 0.7501309711685166   MAP@10 0.01947299664010524
 persisted index                          16,887,776 bytes
-TREC query latency (30x, this machine)   median 2.43 ms / mean 2.48 ms / p95 3.33 ms
-tests                                    91 passed, 1 skipped
+TREC query latency (30x, this machine)   median ~2.3-2.4 ms (indicative; see §I for the paired A/B)
+tests                                    91 passed, 1 skipped  (92 after this pass's new test)
 ```
 
 Shipped RM3 generalization fix (`_RM3_ADAPT_TARGET = 15`) is untouched — no
