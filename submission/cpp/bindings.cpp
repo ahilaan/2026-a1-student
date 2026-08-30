@@ -22,6 +22,40 @@ PYBIND11_MODULE(_core, m) {
               "ranking logic lives in submission/cpp/*.{h,cpp}; this module is only the pybind11 "
               "call boundary Python uses to reach it.";
 
+    // Research-only: full internal RM3 state (see Index.rm3_diagnostics).
+    py::class_<Rm3Diag>(m, "Rm3Diag")
+        .def_readonly("query_terms", &Rm3Diag::query_terms)
+        .def_readonly("query_qtf", &Rm3Diag::query_qtf)
+        .def_readonly("query_idf", &Rm3Diag::query_idf)
+        .def_readonly("query_df", &Rm3Diag::query_df)
+        .def_readonly("total_query_tokens", &Rm3Diag::total_query_tokens)
+        .def_readonly("fb_ext_ids", &Rm3Diag::fb_ext_ids)
+        .def_readonly("fb_bm25", &Rm3Diag::fb_bm25)
+        .def_readonly("fb_pdq", &Rm3Diag::fb_pdq)
+        .def_readonly("fb_doclen", &Rm3Diag::fb_doclen)
+        .def_readonly("fb_qcoverage", &Rm3Diag::fb_qcoverage)
+        .def_readonly("background_mass", &Rm3Diag::background_mass)
+        .def_readonly("collection_tokens", &Rm3Diag::collection_tokens)
+        .def_readonly("lambda_orig", &Rm3Diag::lambda_orig)
+        .def_readonly("feedback_docs_used", &Rm3Diag::feedback_docs_used)
+        .def_readonly("expansion_terms_scanned", &Rm3Diag::expansion_terms_scanned)
+        .def_readonly("candidate_pool_size", &Rm3Diag::candidate_pool_size)
+        .def_readonly("exp_terms", &Rm3Diag::exp_terms)
+        .def_readonly("exp_sel", &Rm3Diag::exp_sel)
+        .def_readonly("exp_pwr", &Rm3Diag::exp_pwr)
+        .def_readonly("exp_pwr_observed", &Rm3Diag::exp_pwr_observed)
+        .def_readonly("exp_pwc", &Rm3Diag::exp_pwc)
+        .def_readonly("exp_idf", &Rm3Diag::exp_idf)
+        .def_readonly("exp_df", &Rm3Diag::exp_df)
+        .def_readonly("exp_ctf", &Rm3Diag::exp_ctf)
+        .def_readonly("exp_doc_support", &Rm3Diag::exp_doc_support)
+        .def_readonly("exp_prm", &Rm3Diag::exp_prm)
+        .def_readonly("exp_final_weight", &Rm3Diag::exp_final_weight)
+        .def_readonly("orig_mass_final", &Rm3Diag::orig_mass_final)
+        .def_readonly("exp_mass_final", &Rm3Diag::exp_mass_final)
+        .def_readonly("rm3_top10", &Rm3Diag::rm3_top10)
+        .def_readonly("bm25_top10", &Rm3Diag::bm25_top10);
+
     py::class_<InvertedIndex>(m, "Index")
         .def(py::init<>())
         .def("build", &InvertedIndex::build, py::arg("doc_ids"), py::arg("texts"),
@@ -125,6 +159,18 @@ PYBIND11_MODULE(_core, m) {
              py::arg("feedback_terms") = 50, py::arg("lambda_orig") = 0.6, py::arg("mu") = 1000.0,
              py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
              py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0, py::arg("rescore_pool") = 0)
+        .def("rm3_diagnostics",
+             [](const InvertedIndex& idx, const std::string& query, double k1, double b, int feedback_docs,
+                int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,
+                double idf_weight, double min_support, int rescore_pool) {
+                 return rm3_diagnostics(idx, query, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
+                                        rank_weight, rank_c, idf_weight, min_support, rescore_pool);
+             },
+             py::arg("query"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("feedback_docs") = 50,
+             py::arg("feedback_terms") = 15, py::arg("lambda_orig") = 0.5, py::arg("mu") = 1000.0,
+             py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
+             py::arg("idf_weight") = 0.5, py::arg("min_support") = 0.15, py::arg("rescore_pool") = 500,
+             "Research-only: full internal corrected-RM3 state for one query (Rm3Diag).")
         .def("prf2_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,

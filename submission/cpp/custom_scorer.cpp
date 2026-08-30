@@ -1001,6 +1001,158 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
     return weighted_bm25_topk(index, final_weights, k1, b, k);
 }
 
+Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b, int feedback_docs,
+                        int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight,
+                        double rank_c, double idf_weight, double min_support, int rescore_pool) {
+    Rm3Diag out;
+    out.lambda_orig = lambda_orig;
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty()) return out;
+
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+    const double total_q = static_cast<double>(orig_tokens.size());
+    out.total_query_tokens = total_q;
+
+    // Original-query term stats + the term-id set for coverage.
+    std::unordered_map<uint32_t, double> qterm_idf;  // term_id -> idf (for A(d,q))
+    double q_idf_sum = 0.0;
+    for (auto& kv : orig_qtf) {
+        out.query_terms.push_back(kv.first);
+        out.query_qtf.push_back(static_cast<int>(kv.second));
+        const int64_t id = index.term_id_for(kv.first);
+        const double idf = id >= 0 ? index.term_idf(static_cast<uint32_t>(id)) : 0.0;
+        const uint64_t df = id >= 0 ? index.term_df(static_cast<uint32_t>(id)) : 0;
+        out.query_idf.push_back(idf);
+        out.query_df.push_back(df);
+        if (id >= 0 && idf > 0.0) { qterm_idf[static_cast<uint32_t>(id)] = idf; q_idf_sum += idf; }
+    }
+
+    const int pool_n = rescore_pool > 0 ? std::max(feedback_docs, rescore_pool) : feedback_docs;
+    auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
+    if (initial.empty()) return out;
+
+    for (int i = 0; i < std::min<int>(10, static_cast<int>(initial.size())); ++i)
+        out.bm25_top10.push_back(index.external_id(initial[i].first));
+
+    const int F = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
+    out.feedback_docs_used = F;
+
+    std::vector<double> pdq(F);
+    if (rank_weight) {
+        double s = 0.0;
+        for (int i = 0; i < F; ++i) { pdq[i] = 1.0 / (rank_c + i + 1.0); s += pdq[i]; }
+        for (int i = 0; i < F; ++i) pdq[i] /= s;
+    } else {
+        const double max_score = initial[0].second;
+        const double t = temp > 1e-9 ? temp : 1e-9;
+        double s = 0.0;
+        for (int i = 0; i < F; ++i) { pdq[i] = std::exp((initial[i].second - max_score) / t); s += pdq[i]; }
+        for (int i = 0; i < F; ++i) pdq[i] /= s;
+    }
+
+    index.ensure_forward_index();
+    const double C = static_cast<double>(index.total_tokens());
+    out.collection_tokens = C;
+
+    std::unordered_map<uint32_t, double> pwr_observed;
+    std::unordered_map<uint32_t, uint32_t> doc_support;
+    double background_mass = 0.0;
+    for (int i = 0; i < F; ++i) {
+        const uint32_t doc = initial[i].first;
+        const double dl = static_cast<double>(index.doc_length(doc));
+        const double denom = dl + mu;
+        const double wd = pdq[i];
+        background_mass += wd * mu / denom;
+        double cov_idf = 0.0;
+        for (auto& term_tf : index.forward_terms(doc)) {
+            const uint32_t tid = term_tf.first;
+            pwr_observed[tid] += wd * static_cast<double>(term_tf.second) / denom;
+            doc_support[tid] += 1;
+            auto qi = qterm_idf.find(tid);
+            if (qi != qterm_idf.end()) cov_idf += qi->second;
+        }
+        out.fb_ext_ids.push_back(index.external_id(doc));
+        out.fb_bm25.push_back(initial[i].second);
+        out.fb_pdq.push_back(wd);
+        out.fb_doclen.push_back(index.doc_length(doc));
+        out.fb_qcoverage.push_back(q_idf_sum > 0.0 ? cov_idf / q_idf_sum : 0.0);
+    }
+    out.background_mass = background_mass;
+    out.expansion_terms_scanned = static_cast<int>(pwr_observed.size());
+
+    const uint32_t min_sup = min_support > 0.0
+        ? std::max(1u, static_cast<uint32_t>(std::ceil(min_support * F)))
+        : 1u;
+    struct Cand { uint32_t tid; double sel, pwr, obs, pwc, idf; uint64_t df, ctf; uint32_t sup; };
+    std::vector<Cand> cands;
+    cands.reserve(pwr_observed.size());
+    for (auto& kv : pwr_observed) {
+        if (doc_support[kv.first] < min_sup) continue;
+        const std::string& s = index.term_for_id(kv.first);
+        if (s.size() <= 1) continue;
+        if (orig_qtf.count(s)) continue;
+        if (is_all_digits(s)) continue;
+        const double idf = index.term_idf(kv.first);
+        if (idf <= 0.0) continue;
+        const double pwc = static_cast<double>(index.term_ctf(kv.first)) / C;
+        const double pwr = kv.second + pwc * background_mass;
+        double sel = pwr;
+        if (idf_weight > 0.0) sel *= std::pow(idf, idf_weight);
+        cands.push_back(Cand{kv.first, sel, pwr, kv.second, pwc, idf,
+                             index.term_df(kv.first), index.term_ctf(kv.first), doc_support[kv.first]});
+    }
+    out.candidate_pool_size = static_cast<int>(cands.size());
+    const int M = std::min<int>(feedback_terms, static_cast<int>(cands.size()));
+    if (M > 0) {
+        std::partial_sort(cands.begin(), cands.begin() + M, cands.end(),
+                           [](const Cand& a, const Cand& b) { return a.sel > b.sel; });
+        cands.resize(M);
+    } else {
+        cands.clear();
+    }
+
+    double rsum = 0.0;
+    for (auto& c : cands) rsum += c.sel;
+    if (rsum <= 0.0) rsum = 1.0;
+
+    std::unordered_map<std::string, double> final_weights;
+    for (auto& kv : orig_qtf) final_weights[kv.first] = lambda_orig * (static_cast<double>(kv.second) / total_q);
+    for (auto& c : cands) final_weights[index.term_for_id(c.tid)] += (1.0 - lambda_orig) * (c.sel / rsum);
+    double omass = 0.0;
+    for (auto& kv : orig_qtf) omass += final_weights[kv.first];
+    const double scale = omass > 1e-12 ? total_q / omass : 1.0;
+    for (auto& kv : final_weights) kv.second *= scale;
+
+    for (auto& c : cands) {
+        out.exp_terms.push_back(index.term_for_id(c.tid));
+        out.exp_sel.push_back(c.sel);
+        out.exp_pwr.push_back(c.pwr);
+        out.exp_pwr_observed.push_back(c.obs);
+        out.exp_pwc.push_back(c.pwc);
+        out.exp_idf.push_back(c.idf);
+        out.exp_df.push_back(c.df);
+        out.exp_ctf.push_back(c.ctf);
+        out.exp_doc_support.push_back(c.sup);
+        out.exp_prm.push_back(c.sel / rsum);
+        out.exp_final_weight.push_back(final_weights[index.term_for_id(c.tid)]);
+    }
+    for (auto& kv : orig_qtf) out.orig_mass_final += final_weights[kv.first];
+    for (auto& c : cands) out.exp_mass_final += final_weights[index.term_for_id(c.tid)];
+
+    std::vector<std::pair<std::string, double>> ranking;
+    if (rescore_pool > 0) {
+        std::vector<uint32_t> pool;
+        const int np = std::min<int>(rescore_pool, static_cast<int>(initial.size()));
+        for (int i = 0; i < np; ++i) pool.push_back(initial[i].first);
+        ranking = weighted_bm25_pool(index, final_weights, k1, b, 10, pool);
+    } else {
+        ranking = weighted_bm25_topk(index, final_weights, k1, b, 10);
+    }
+    for (auto& p : ranking) out.rm3_top10.push_back(p.first);
+    return out;
+}
+
 std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, double support_frac,

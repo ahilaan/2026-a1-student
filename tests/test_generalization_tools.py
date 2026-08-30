@@ -1,7 +1,11 @@
+import os
 from collections import namedtuple
 
 from scripts.generalization.export_beir_dataset import document_text, query_text
 from scripts.generalization.export_robust04 import _title
+from submission.indexer import InvertedIndex
+
+_TOY = os.path.join(os.path.dirname(__file__), "..", "data", "toy", "corpus.jsonl")
 
 
 def test_beir_title_and_text_policy_is_exact_and_records_unused_fields():
@@ -32,3 +36,23 @@ def test_robust04_primary_query_policy_is_title_only():
     Query = namedtuple("Query", "query_id title description narrative")
     query = Query("301", "  International Organized Crime  ", "description text", "narrative text")
     assert _title(query) == "International Organized Crime"
+
+
+def test_rm3_diagnostics_matches_production_rm3_ranking(tmp_path):
+    """The research-only Index.rm3_diagnostics() mirrors rm3_score()'s math
+    exactly; its rm3_top10 must equal the production RM3 arm's top-10."""
+    idx = InvertedIndex()
+    idx.build_from_path(_TOY, remove_stopwords=True, stem=True)
+    d = tmp_path / "toy_idx"
+    d.mkdir()
+    idx.save(str(d))
+    cpp = InvertedIndex.load(str(d))._cpp
+    args = (2.4, 0.6, 50, 15, 0.5, 1000.0, 1.0, False, 60.0, 0.5, 0.15, 500)
+    for q in ("information retrieval", "cats and dogs", "python programming language"):
+        prod = [doc for doc, _s in cpp.rm3_score(q, 10, *args)]
+        diag = cpp.rm3_diagnostics(q, *args)
+        assert list(diag.rm3_top10) == prod
+        # invariants
+        assert abs(diag.orig_mass_final - diag.total_query_tokens) < 1e-6 or diag.total_query_tokens == 0
+        assert len(diag.exp_terms) == len(diag.exp_final_weight) == len(diag.exp_doc_support)
+        assert all(0.0 <= c <= 1.0 + 1e-9 for c in diag.fb_qcoverage)

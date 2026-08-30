@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -6,6 +7,48 @@
 #include "index.h"
 
 namespace sparseidx {
+
+// Full internal state of one corrected-RM3 query, for the cross-dataset
+// generalization diagnosis (scripts/generalization). Mirrors rm3_score's
+// math exactly; NOT on any production path. See rm3_diagnostics().
+struct Rm3Diag {
+    std::vector<std::string> query_terms;   // distinct analyzed original-query terms
+    std::vector<int> query_qtf;
+    std::vector<double> query_idf;
+    std::vector<uint64_t> query_df;
+    double total_query_tokens = 0.0;        // |Q| with repeats
+
+    std::vector<std::string> fb_ext_ids;    // top-F feedback docs (BM25 order)
+    std::vector<double> fb_bm25;
+    std::vector<double> fb_pdq;             // P(d|q) posterior actually used
+    std::vector<uint32_t> fb_doclen;
+    std::vector<double> fb_qcoverage;       // IDF-weighted original-query coverage A(d,q) in [0,1]
+
+    double background_mass = 0.0;           // sum_d P(d|q) * mu/(dl+mu)
+    double collection_tokens = 0.0;
+    double lambda_orig = 0.0;
+    int feedback_docs_used = 0;
+    int expansion_terms_scanned = 0;        // distinct terms seen in the feedback set
+    int candidate_pool_size = 0;            // candidates passing every filter (before top-M cut)
+
+    std::vector<std::string> exp_terms;     // selected expansion terms, selection order
+    std::vector<double> exp_sel;            // selection score = pwr * idf^idf_weight
+    std::vector<double> exp_pwr;            // relevance-model prob P(w|R) = observed + pwc*bg
+    std::vector<double> exp_pwr_observed;   // observed part only
+    std::vector<double> exp_pwc;            // collection prob CTF(w)/|C|
+    std::vector<double> exp_idf;
+    std::vector<uint64_t> exp_df;
+    std::vector<uint64_t> exp_ctf;
+    std::vector<uint32_t> exp_doc_support;  // # feedback docs containing the term
+    std::vector<double> exp_prm;            // normalized selection prob c.second/rsum
+    std::vector<double> exp_final_weight;   // final interpolated weight after the |Q| rescale
+
+    double orig_mass_final = 0.0;           // sum of final weights over original-query terms (post-rescale)
+    double exp_mass_final = 0.0;            // sum of final weights over expansion terms (post-rescale)
+
+    std::vector<std::string> rm3_top10;
+    std::vector<std::string> bm25_top10;
+};
 
 // submission/cpp/custom_scorer.{h,cpp} — optional, experimental scorers
 // (assignment Section 4.1: "any linear or non-linear combination of the
@@ -162,6 +205,14 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
                                                         bool rank_weight, double rank_c,
                                                         double idf_weight = 0.0, double min_support = 0.0,
                                                         int rescore_pool = 0);
+
+// Research-only: run corrected RM3 with the same math as rm3_score and
+// return its full internal state (Rm3Diag). Used by
+// scripts/generalization/analyze_rm3_collapse.py to diagnose why RM3
+// drifts on terse / sparse-relevance workloads. Not on any production path.
+Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b, int feedback_docs,
+                        int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight,
+                        double rank_c, double idf_weight, double min_support, int rescore_pool);
 
 // prf2_score — the shipped heuristic prf_score with the weighted-evidence
 // knobs from PLAN P1 §6 opened up (prf_score itself stays frozen as the

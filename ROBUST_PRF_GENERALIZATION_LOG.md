@@ -71,13 +71,55 @@ Engineering: index 61.3 MB, build 24.4 s, load 2.0 s, fusion query mean 2.98 ms 
 
 Fusion vs BM25: mean +0.00224, median −0.00261, worst −0.09951, 3+/5−. Classification of the current 2-arm fusion under the acceptance protocol: **GENUINE NEGATIVE on cross-domain robustness** (dominated by Quora RM3 collapse and SciFact/FiQA RM3 drift).
 
-## C. Failure mechanism (Step 2)
+## C. Failure mechanism (Step 2) — **DIAGNOSED**
 
-**In progress.** Deep per-query RM3 instrumentation being added (expansion terms + weights, feedback docs + posteriors, background mass, original-query interpolation mass, CTF/collection probabilities, dominance, expansion-vocabulary size) to answer the Step-2 questions on the worst ~25–50 Quora RM3 queries.
+New research binding `Index.rm3_diagnostics()` (`submission/cpp/custom_scorer.cpp`, mirrors production RM3 exactly, verified top-10 identical) exposes the full per-query RM3 state. Driven by `scripts/generalization/analyze_rm3_collapse.py` → `runs/generalization/quora.rm3_collapse.json`.
 
-## D–H. RM3 robustification
+**The Quora RM3 collapse is a term-weighting pathology, not a Dirichlet-smoothing or document-posterior bug.** For every one of the 50 worst Quora RM3 queries the picture is identical:
 
-Not started. Sequence: (3) `lambda_original` grid {current, 0.6, 0.7, 0.8, 0.9}; (4) feedback-depth grid F∈{5,10,20,40,60} via a single checkpointed feedback scan; (5) original-query-anchored feedback-doc weighting `w'(d)=w(d)(ε+A(d,q))^η`, η∈{0.5,1.0}; (6) query-local hard-negative contrastive term trust; (7) multi-depth RM3 stability; (8) continuous RM3 shrinkage `w_RM3(q)=0.4·Trust(q)` if one robust cross-dataset signal survives. Every candidate: one global parameter set on all 8 datasets, TREC guardrails, 30× TREC latency benchmark, zero new persisted bytes.
+1. BM25 nDCG@10 = 1.0 (relevant near-paraphrase at rank 1); **PRF2 nDCG@10 = 1.0 too** — PRF2 is unaffected.
+2. The `min_support = ceil(0.15·F) = 8`-of-50 support gate + Quora's very short feedback docs (11 tokens) leaves **only 1–2 candidate expansion terms** (`candidate_pool_size` mean 0.8, `M≤3` on 98 % of Quora queries; every other dataset has `M = 15` on **100 %** of queries).
+3. RM3's interpolation `P(w|Q') = λ·P(w|Q) + (1−λ)·P(w|R)` followed by the `scale = |Q|/Σ_{t∈Q} w(t)` normalisation puts a **fixed** `|Q|·(1−λ)/λ` units of weight on the expansion distribution — for `λ=0.5` that is exactly `|Q|`, i.e. *the entire original-query mass*. When only 1–2 terms survive, those 1–2 generic terms (`get`, `human`, `online`, `costume`, `determine`) each end up with **2–11× the weight of a single query term** (`max_exp_weight / per-query-term` mean 3.96 on Quora, 8.57 on ArguAna, vs 0.45–0.76 on TREC-COVID/Touché).
+4. The weighted-BM25 re-score over the top-500 then ranks any document heavy in the dominant generic term above the true paraphrase → RM3 top-10 shares 0–3 / 10 docs with BM25's, relevant doc gone, nDCG 0.0.
+
+Step-2 answers: (a) document posterior over-concentrates (`fb_pdq[0] ≈ 0.98–0.999`) but the top doc is the *relevant* one, so that is not the cause; (b) yes — RM3 over-rewards paraphrase-cluster vocabulary that survives the support gate; (c) Dirichlet smoothing is fine — the pathological terms have real observed feedback mass; (d) **yes — the effective per-term expansion weight is inversely proportional to the number of surviving candidates `M`, and the `|Q|/omass` rescale makes total expansion mass a fixed fraction of the query regardless of `M`**; (e) query terms are diluted only in aggregate — the real damage is 1 dominant junk term; (f) large feedback depth is not the issue (F grid below); (g) RM3 degradation correlates with **`M` collapse** and with **max-expansion-term dominance**, both query-local and free; (h) it is **term weighting**.
+
+## D. Step 3 — RM3 original-query preservation (`lambda_original` grid)
+
+`scripts/generalization/robust_rm3_experiments.py --experiment lambda_grid` → `runs/generalization/rm3_lambda_grid.json`. Fusion = RRF(PRF2=1.0, RM3(λ)=0.4). One global λ across all 8 datasets.
+
+| λ | mean g vs BM25 | worst g | **TREC gain** | **Quora gain** | cat (Δ≤−0.20, all datasets) |
+|---:|---:|---:|---:|---:|---:|
+| **0.5 (current)** | −0.0027 | −0.0995 | **+0.0816** | **−0.0995** | 2209 |
+| 0.6 | −0.0004 | −0.0698 | +0.0705 | −0.0698 | 1661 |
+| 0.7 | +0.0033 | −0.0367 | +0.0697 | −0.0367 | 969 |
+| 0.8 | +0.0052 | −0.0238 | +0.0600 | −0.0138 | 460 |
+| 0.9 | +0.0059 | −0.0221 | **+0.0578** | **−0.0048** | 246 |
+
+**A flat λ increase generalises the robustness (λ=0.9 nearly fixes Quora, cuts catastrophic queries 9× and improves the mean/worst domain gain) but breaks TREC-COVID: −0.0238 nDCG at λ=0.9 (8× the 0.003 guardrail), and every step above 0.5 already exceeds it.** Classification: **GENUINE IMPROVEMENT on robustness, REJECTED as a flat global change (TREC guardrail).** No single λ satisfies both TREC and Quora.
+
+## E. Step 4 — RM3 feedback-depth grid
+
+`--experiment depth_grid` → `runs/generalization/rm3_depth_grid.json`. F ∈ {5,10,20,40,60}.
+
+| F | mean g vs BM25 | TREC gain | Quora gain | cat (Δ≤−0.20) |
+|---:|---:|---:|---:|---:|
+| 5 | +0.0050 | +0.0706 | −0.0378 | 1166 |
+| 10 | −0.0038 | +0.0690 | −0.0996 | 2419 |
+| 20 | −0.0032 | +0.0759 | −0.1008 | 2461 |
+| 40 | −0.0035 | +0.0773 | −0.1023 | 2353 |
+| **50 (current)** | −0.0027 | +0.0816 | −0.0995 | 2209 |
+| 60 | −0.0032 | +0.0775 | −0.0990 | 2225 |
+
+Only a drastic F=5 dents the Quora failure (−0.0378), via the `min_support` interaction, and it still costs TREC −0.011. F=10–60 do nothing for Quora. Classification: **GENUINE NEGATIVE** — feedback depth is not the lever; a fixed global F cannot separate the workloads.
+
+## F. Step 8 — adaptive RM3 (query-local, low-capacity)
+
+The diagnosis gives a **free, query-local, TREC-inert** signal: the number of surviving expansion candidates `M` (and its perplexity-weighted variant / max-term dominance). `M = 15` on 100 % of queries for every dataset except Quora, where it collapses to 1–2. An adaptive `λ_eff = 1 − (1−λ_base)·Trust(M)` (or an equivalent expansion-mass shrink) is **byte-identical on TREC-COVID / Touché / SciFact / FiQA / SCIDOCS / NFCorpus** (M always 15 → Trust 1 → λ_base) while protecting Quora-like collapse. Implementation + full 8-dataset validation next.
+
+## G. Steps 5–7 (anchored feedback docs, hard-negative contrast, depth stability)
+
+Deferred pending the Step-8 adaptive result — if the low-capacity M-adaptive rule clears the acceptance protocol it is preferred (plan §46: "prefer PRF2 + conservatively shrunken/adaptive RM3 + small BM25 safety arm over a complex learned policy").
 
 ## I. Systems
 
