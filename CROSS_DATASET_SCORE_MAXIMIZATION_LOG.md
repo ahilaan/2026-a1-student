@@ -15,14 +15,15 @@ yet — `student` still == the generalized ranker.
 
 | Phase | State |
 |---|---|
-| A — ranker portfolio (A0–A6) | DONE (§B) |
-| B — cross-domain BM25 `k1/b` retune | DONE (§C) — `k1≈1.5–1.8, b≈0.6–0.75` shifts the whole fusion toward sparse (+0.004 proxy, free) |
-| C — fixed 3-arm fusion weight search | DONE (§D) — a BM25 arm at weight ≈0.4–0.5 halves the sparse-domain gap + cuts catastrophic queries ~40% for a −0.011 TREC cost |
+| A — ranker portfolio (A0–A6) | DONE (§B) — BM25-only not proxy-competitive; a BM25 arm helps |
+| B — cross-domain BM25 `k1/b` retune | DONE (§C) — `k1=1.8, b=0.6` shifts the whole fusion toward sparse (+0.004 proxy, free) |
+| C — fixed 3-arm fusion weight search | DONE (§D) |
+| B+C combined (retuned BM25 + 3-arm) | DONE (§E) — **the chosen candidate** |
 | E — RRF `c`/`depth` | DONE (§F) — not a lever; keep `c=60`, `depth=100` |
-| B+C combined (retuned BM25 + 3-arm) | in progress |
-| F — PRF2-arm BM25 regularization | pending |
-| G — cross-domain LTR | pending (only if a gap remains) |
-| Decision / branches | pending (§L) |
+| D/F/H — PRF2-arm reg / expansion cap / analyzer | not pursued (§G) — Case A met |
+| G — cross-domain LTR | not built (§G) — fixed mixture already clears the stop rule; LTR is the fallback |
+| J — systems benchmark | DONE (§J) — index/build/latency unchanged |
+| Decision / branches | DONE (§L) — `student-competition` shipped, `student-generalized` kept |
 
 ## Method
 
@@ -152,25 +153,26 @@ BM25  k1 = 1.8,  b = 0.6
 fusion: RRF( BM25 0.30, PRF2* 1.00, RM3 0.65 ),  c = 60,  depth = 100
 ```
 
-vs current production (`portfolio_lock.json` / `portfolio_competition_finalists.json`):
+vs current production. **End-to-end `submission.retrieve.retrieve()` on this
+branch reproduces the portfolio-cache prediction exactly** (`tmp/e2e_eval.py`,
+8 collections):
 
-| Dataset | BM25 (k1.8/b0.6) | current prod | **competition** | comp − current | comp − BM25 |
+| Dataset | current prod | **competition** | comp − current | comp − BM25 (k1.8) | MAP@10 cur→comp |
 |---|---:|---:|---:|---:|---:|
-| TREC-COVID | 0.6624 | 0.7473 | 0.7409 | **−0.0064** | +0.0785 |
-| Touché v2 | 0.3782 | 0.4196 | **0.4509** | **+0.0313** | +0.0727 |
-| Quora | 0.7834 | 0.7759 | 0.7801 | +0.0042 | −0.0033 |
-| SciFact | 0.6834 | 0.6664 | 0.6775 | **+0.0111** | −0.0059 |
-| FiQA | 0.2497 | 0.2234 | 0.2301 | **+0.0067** | −0.0196 |
-| NFCorpus | 0.3307 | 0.3321 | 0.3310 | −0.0011 | +0.0003 |
-| ArguAna | 0.3495 | 0.3546 | 0.3496 | −0.0050 | +0.0001 |
-| SCIDOCS | 0.1582 | 0.1538 | 0.1537 | −0.0001 | −0.0045 |
+| TREC-COVID | 0.7473 | 0.7409 | **−0.0064** | +0.0785 | 0.0195 → 0.0195 |
+| Touché v2 | 0.4196 | **0.4509** | **+0.0313** | +0.0727 | 0.169 → 0.183 |
+| Quora | 0.7759 | 0.7801 | +0.0042 | −0.0033 | 0.730 → 0.731 |
+| SciFact | 0.6664 | 0.6775 | **+0.0111** | −0.0059 | 0.611 → 0.626 |
+| FiQA | 0.2234 | 0.2301 | **+0.0067** | −0.0196 | 0.165 → 0.171 |
+| NFCorpus | 0.3321 | 0.3310 | −0.0011 | +0.0003 | 0.121 → 0.122 |
+| ArguAna | 0.3546 | 0.3496 | −0.0050 | +0.0001 | 0.228 → 0.227 |
+| SCIDOCS | 0.1538 | 0.1535 | −0.0003 | −0.0045 | 0.089 → 0.090 |
 
 Absolute weighted proxy **0.4744 vs 0.4665** (**+0.0079**); mean domain Δ vs
 BM25 +0.0148 (current +0.0107); catastrophic queries (Δ≤−0.20, 8 collections)
-**236 → 236** (unchanged); MAP@10: TREC 0.0196→0.0196, Touché 0.169→0.183,
-SciFact 0.611→0.627, FiQA 0.165→0.171. Every proxy-basket domain except
-TREC improves or holds; TREC −0.0064 is well inside the plan's 0.73–0.745
-target. ArguAna −0.0050 and SCIDOCS ~flat are the only soft spots.
+**236 → 236** (unchanged). Every proxy-basket domain except TREC improves or
+holds; TREC −0.0064 is well inside the plan's 0.73–0.745 target. ArguAna
+−0.0050 and SCIDOCS ~flat are the only soft spots.
 
 **Classification: GENUINE IMPROVEMENT for the competition regime — SHIP to
 `student-competition`** (plan §46 Case A: substantially better proxy, TREC ≥
@@ -216,8 +218,19 @@ it unless `p_emit_bm25=True`, so all existing 2-tuple callers and the
 
 ## J. Systems benchmark
 
-_pending — 30× TREC benchmark of the competition candidate (extra cost: one
-depth-k slice of an already-sorted vector + one more RRF term per query)._
+`scripts/codex_benchmark.py`, 30 repetitions, `runs/generalization/trec_covid_index`
+(the index format is `k1/b`-independent — `K_d` is computed per query — so the
+same persisted index serves both branches):
+
+| | ranking_sha256 | nDCG@10 | MAP@10 | index bytes | median q | mean q | p95 q |
+|---|---|---:|---:|---:|---:|---:|---:|
+| student-generalized | dd8360661f5fff64… | 0.74732 | 0.019491 | 16,887,776 | 2.29 ms | 2.33 ms | 3.13 ms |
+| **student-competition** | b68f81b36bf00e43… | 0.74085 | 0.019517 | 16,887,776 | 2.24 ms | 2.32 ms | 3.16 ms |
+
+Zero index/build change; latency indistinguishable (the BM25 arm is one
+`std::vector` slice of the already-sorted feedback ranking plus one more RRF
+loop over ≤ depth items — no extra posting traversal, no extra `analyze`).
+Deterministic. `runs/generalization/portfolio_competition_bench.json`.
 
 ## K. Private leaderboard probes
 
@@ -239,7 +252,10 @@ candidate, so Probe 1's value is purely diagnostic.
 | mean domain Δ vs BM25 | +0.0107 | **+0.0148** |
 | worst domain Δ vs BM25 | −0.0187 (FiQA) | −0.0196 (FiQA) |
 | catastrophic queries (Δ≤−0.20, 8 ds) | 236 | 236 |
-| index bytes / build / latency | unchanged | unchanged (pending §J) |
+| MAP@10 (TREC dev) | 0.019491 | 0.019517 |
+| index bytes / build / latency | 16.89 MB / ~5 s / 2.29 ms | 16.89 MB / ~5 s / 2.24 ms |
+| ranking_sha256 (TREC dev) | dd8360661f5fff64… | b68f81b36bf00e43… |
+| git | `student` / `student-generalized` @ `de75404` | `student-competition` |
 
 **Recommendation:** submit `student-competition` if the private leaderboard
 regime stays sparse/ad-hoc (the current 0.199-vs-0.22 gap suggests it does);

@@ -66,8 +66,15 @@ def _files(name: str):
 
 
 # ---------------------------------------------------------------- stage: cache
+# The unsuffixed cache is the ORIGINAL BM25 tuning (k1=2.4, b=0.6) -- a fixed
+# literal, NOT F._BM25_K1 (which the student-competition branch changes to
+# 1.8; keying the filename off a mutable module constant silently loads the
+# wrong cache on that branch).
+_BASE_K1, _BASE_B = 2.4, 0.6
+
+
 def _cache_path(name: str, k1: float, b: float) -> Path:
-    if (k1, b) == (F._BM25_K1, F._BM25_B):
+    if (k1, b) == (_BASE_K1, _BASE_B):
         return CACHE / f"{name}.json"
     return CACHE / f"{name}__k{k1}_b{b}.json"
 
@@ -126,8 +133,8 @@ def rrf(rankings: list[tuple[list[str], float]], c: float, depth: int, k: int = 
 
 
 def load_cache(name: str, k1: float = None, b: float = None) -> dict:
-    k1 = F._BM25_K1 if k1 is None else k1
-    b = F._BM25_B if b is None else b
+    k1 = _BASE_K1 if k1 is None else k1
+    b = _BASE_B if b is None else b
     return json.loads(_cache_path(name, k1, b).read_text(encoding="utf-8"))
 
 
@@ -253,8 +260,8 @@ def main() -> None:
                     help="eval: portfolio | a JSON file of {label: arms} | armgrid | cdepth")
     ap.add_argument("--c", type=float, default=F._FUSION_C)
     ap.add_argument("--depth", type=int, default=F._FUSION_DEPTH)
-    ap.add_argument("--k1", type=float, default=F._BM25_K1)
-    ap.add_argument("--b", type=float, default=F._BM25_B)
+    ap.add_argument("--k1", type=float, default=_BASE_K1)  # the unsuffixed cache
+    ap.add_argument("--b", type=float, default=_BASE_B)
     ap.add_argument("--output", type=Path, default=None)
     args = ap.parse_args()
     names = [x for x in args.datasets.split(",") if x]
