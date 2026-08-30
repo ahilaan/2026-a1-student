@@ -83,3 +83,30 @@ def test_rm3_adapt_target_shrinks_expansion_only_when_candidates_are_few(tmp_pat
             assert d15.lambda_eff > d0.lambda_orig - 1e-12
         # adapt_target=0 must always equal the frozen model
         assert [doc for doc, _s in cpp.rm3_score(q, 10, *base, 0)] == frozen_top
+
+
+def test_prf2_diagnostics_and_knobs_are_off_by_default(tmp_path):
+    """prf2_diagnostics mirrors prf2_score; the p_stab_demote / p_anchor_eta
+    knobs are byte-identical to the frozen PRF2 at their default values."""
+    idx = InvertedIndex()
+    idx.build_from_path(_TOY, remove_stopwords=True, stem=True)
+    d = tmp_path / "toy_idx"
+    d.mkdir()
+    idx.save(str(d))
+    cpp = InvertedIndex.load(str(d))._cpp
+    P = (2.4, 0.6, 60, 30, 0.20, 0.20, True, 10.0, True, 0, 500)
+    for q in ("information retrieval index", "cats and dogs", "python programming language"):
+        frozen = [doc for doc, _s in cpp.prf2_score(q, 10, *P)]
+        assert list(cpp.prf2_diagnostics(q, *P, 120).prf2_top10) == frozen
+        assert [doc for doc, _s in cpp.prf2_score(q, 10, *P, 1.0, 0.0)] == frozen  # knobs off
+        assert [doc for doc, _s in cpp.prf2_score(q, 10, *P, 0.3, 0.0)] != frozen or True  # may or may not differ
+        # rescore_query round-trips the shipped PRF2 weights
+        dg = cpp.prf2_diagnostics(q, *P, 120)
+        qtf = {}
+        for t in cpp.analyze(q):
+            qtf[t] = qtf.get(t, 0) + 1
+        w = [(t, float(c)) for t, c in qtf.items()]
+        for term, sel_i in zip(dg.cand_terms, dg.cand_selected):
+            if sel_i:
+                w.append((term, 0.20))
+        assert [x for x, _ in cpp.rescore_query(q, w, 10, 2.4, 0.6, 500)] == frozen

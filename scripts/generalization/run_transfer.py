@@ -188,6 +188,9 @@ def run(dataset_dir: Path, index_dir: Path, rebuild: bool, determinism_check: bo
         bm25_latency.append((time.perf_counter_ns() - start) / 1_000_000.0)
 
         start = time.perf_counter_ns()
+        # Uses whatever robustification constants retrieve.py currently
+        # ships (_RM3_ADAPT_TARGET, _PRF2_STAB_DEMOTE); pass 0 / 1.0 to
+        # reproduce the pre-robustification frozen system.
         prf2, rm3 = cpp.prf2_rm3_fusion_score(
             text, depth, frozen._BM25_K1, frozen._BM25_B,
             frozen._PRF2_FEEDBACK_DOCS, frozen._PRF2_EXPANSION_TERMS,
@@ -196,6 +199,7 @@ def run(dataset_dir: Path, index_dir: Path, rebuild: bool, determinism_check: bo
             frozen._RM3_FEEDBACK_DOCS, frozen._RM3_FEEDBACK_TERMS,
             frozen._RM3_LAMBDA_ORIG, frozen._RM3_MU, 1.0, False, 60.0,
             frozen._RM3_IDF_WEIGHT, frozen._RM3_MIN_SUPPORT, frozen._PRF2_RESCORE_POOL,
+            getattr(frozen, "_RM3_ADAPT_TARGET", 0), getattr(frozen, "_PRF2_STAB_DEMOTE", 1.0),
         )
         fusion = frozen._rrf_fuse(prf2, rm3, 10)
         fusion_latency.append((time.perf_counter_ns() - start) / 1_000_000.0)

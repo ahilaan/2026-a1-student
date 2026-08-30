@@ -58,6 +58,44 @@ PYBIND11_MODULE(_core, m) {
         .def_readonly("rm3_top10", &Rm3Diag::rm3_top10)
         .def_readonly("bm25_top10", &Rm3Diag::bm25_top10);
 
+    py::class_<Prf2Diag>(m, "Prf2Diag")
+        .def_readonly("query_terms", &Prf2Diag::query_terms)
+        .def_readonly("query_idf", &Prf2Diag::query_idf)
+        .def_readonly("query_df", &Prf2Diag::query_df)
+        .def_readonly("total_query_tokens", &Prf2Diag::total_query_tokens)
+        .def_readonly("fb_ext_ids", &Prf2Diag::fb_ext_ids)
+        .def_readonly("fb_bm25", &Prf2Diag::fb_bm25)
+        .def_readonly("fb_rank_weight", &Prf2Diag::fb_rank_weight)
+        .def_readonly("fb_qcoverage", &Prf2Diag::fb_qcoverage)
+        .def_readonly("fb_doclen", &Prf2Diag::fb_doclen)
+        .def_readonly("feedback_docs_used", &Prf2Diag::feedback_docs_used)
+        .def_readonly("hard_neg_docs_used", &Prf2Diag::hard_neg_docs_used)
+        .def_readonly("cand_terms", &Prf2Diag::cand_terms)
+        .def_readonly("cand_support", &Prf2Diag::cand_support)
+        .def_readonly("cand_doc_count", &Prf2Diag::cand_doc_count)
+        .def_readonly("cand_idf", &Prf2Diag::cand_idf)
+        .def_readonly("cand_df", &Prf2Diag::cand_df)
+        .def_readonly("cand_ctf", &Prf2Diag::cand_ctf)
+        .def_readonly("cand_sel", &Prf2Diag::cand_sel)
+        .def_readonly("cand_selected", &Prf2Diag::cand_selected)
+        .def_readonly("cand_anchored_support", &Prf2Diag::cand_anchored_support)
+        .def_readonly("cand_hardneg_support", &Prf2Diag::cand_hardneg_support)
+        .def_readonly("cand_hardneg_doc_count", &Prf2Diag::cand_hardneg_doc_count)
+        .def_readonly("cand_support_d10", &Prf2Diag::cand_support_d10)
+        .def_readonly("cand_support_d20", &Prf2Diag::cand_support_d20)
+        .def_readonly("cand_support_d40", &Prf2Diag::cand_support_d40)
+        .def_readonly("cand_support_d60", &Prf2Diag::cand_support_d60)
+        .def_readonly("cand_dc_d10", &Prf2Diag::cand_dc_d10)
+        .def_readonly("cand_dc_d20", &Prf2Diag::cand_dc_d20)
+        .def_readonly("cand_dc_d40", &Prf2Diag::cand_dc_d40)
+        .def_readonly("cand_dc_d60", &Prf2Diag::cand_dc_d60)
+        .def_readonly("shipped_M", &Prf2Diag::shipped_M)
+        .def_readonly("expansion_weight", &Prf2Diag::expansion_weight)
+        .def_readonly("orig_mass_final", &Prf2Diag::orig_mass_final)
+        .def_readonly("exp_mass_final", &Prf2Diag::exp_mass_final)
+        .def_readonly("prf2_top10", &Prf2Diag::prf2_top10)
+        .def_readonly("bm25_top10", &Prf2Diag::bm25_top10);
+
     py::class_<InvertedIndex>(m, "Index")
         .def(py::init<>())
         .def("build", &InvertedIndex::build, py::arg("doc_ids"), py::arg("texts"),
@@ -178,22 +216,45 @@ PYBIND11_MODULE(_core, m) {
         .def("prf2_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,
-                bool tf_in_doc, int weight_mode, int rescore_pool) {
+                bool tf_in_doc, int weight_mode, int rescore_pool, double stab_demote, double anchor_eta) {
                  return prf2_score(idx, query, k, k1, b, feedback_docs, expansion_terms, expansion_weight,
-                                   support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool);
+                                   support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool,
+                                   stab_demote, anchor_eta);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 60,
              py::arg("expansion_terms") = 20, py::arg("expansion_weight") = 0.25, py::arg("support_frac") = 0.3,
              py::arg("rank_weight") = false, py::arg("rank_c") = 10.0, py::arg("tf_in_doc") = false,
-             py::arg("weight_mode") = 0, py::arg("rescore_pool") = 0)
+             py::arg("weight_mode") = 0, py::arg("rescore_pool") = 0, py::arg("stab_demote") = 1.0,
+             py::arg("anchor_eta") = 0.0)
+        .def("prf2_diagnostics",
+             [](const InvertedIndex& idx, const std::string& query, double k1, double b, int feedback_docs,
+                int expansion_terms, double expansion_weight, double support_frac, bool rank_weight, double rank_c,
+                bool tf_in_doc, int weight_mode, int rescore_pool, int hard_neg, double stab_demote) {
+                 return prf2_diagnostics(idx, query, k1, b, feedback_docs, expansion_terms, expansion_weight,
+                                         support_frac, rank_weight, rank_c, tf_in_doc, weight_mode, rescore_pool,
+                                         hard_neg, stab_demote);
+             },
+             py::arg("query"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("feedback_docs") = 60,
+             py::arg("expansion_terms") = 30, py::arg("expansion_weight") = 0.20, py::arg("support_frac") = 0.20,
+             py::arg("rank_weight") = true, py::arg("rank_c") = 10.0, py::arg("tf_in_doc") = true,
+             py::arg("weight_mode") = 0, py::arg("rescore_pool") = 500, py::arg("hard_neg") = 120,
+             py::arg("stab_demote") = 1.0,
+             "Research-only: full internal PRF2 state for one query (Prf2Diag).")
+        .def("rescore_query",
+             [](const InvertedIndex& idx, const std::string& query,
+                const std::vector<std::pair<std::string, double>>& weights, int k, double k1, double b,
+                int rescore_pool) { return rescore_query(idx, query, weights, k, k1, b, rescore_pool); },
+             py::arg("query"), py::arg("weights"), py::arg("k") = 10, py::arg("k1") = 2.4, py::arg("b") = 0.6,
+             py::arg("rescore_pool") = 500,
+             "Research-only: weighted-BM25 re-score of the first-pass BM25 pool with an explicit term->weight map.")
         .def("prf2_rm3_fusion_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int p_fd, int p_et,
                 double p_ew, double p_sf, bool p_rw, double p_rc, bool p_tid, int p_wm, int r_fd, int r_ft,
                 double r_lo, double r_mu, double r_temp, bool r_rw, double r_rc, double r_iw, double r_ms,
-                int rescore_pool, int r_adapt_target) {
+                int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta) {
                  return prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid, p_wm,
                                               r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms, rescore_pool,
-                                              r_adapt_target);
+                                              r_adapt_target, p_stab_demote, p_anchor_eta);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("p_feedback_docs") = 60,
              py::arg("p_expansion_terms") = 30, py::arg("p_expansion_weight") = 0.20, py::arg("p_support_frac") = 0.20,
@@ -201,7 +262,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("p_weight_mode") = 0, py::arg("r_feedback_docs") = 50, py::arg("r_feedback_terms") = 15,
              py::arg("r_lambda_orig") = 0.5, py::arg("r_mu") = 1000.0, py::arg("r_temp") = 1.0,
              py::arg("r_rank_weight") = false, py::arg("r_rank_c") = 60.0, py::arg("r_idf_weight") = 0.5,
-             py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500, py::arg("r_adapt_target") = 0)
+             py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500, py::arg("r_adapt_target") = 0,
+             py::arg("p_stab_demote") = 1.0, py::arg("p_anchor_eta") = 0.0)
         .def("bo1_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double expansion_weight) {

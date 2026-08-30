@@ -232,7 +232,18 @@ Fix (`submission/cpp/custom_scorer.cpp`, `retrieve.py::_RM3_ADAPT_TARGET = 15`):
 | catastrophic queries (Δ≤−0.20, all 8) | 2209 | **251** |
 | index bytes / query latency / build | 16,887,659 / ~2.4 ms / ~5 s | **unchanged** |
 
-The residual SciFact/FiQA negatives are **PRF2** drift (PRF2 alone is the worse arm there), a separate mechanism left untouched per plan §9.
+### PRF2 SciFact/FiQA drift — investigated, GENUINE NEGATIVE
+
+After the RM3 fix, SciFact (−0.02290) and FiQA (−0.02313) are the worst domains, and on both **PRF2 alone is the weaker feedback arm** — this is PRF2 topic drift, not RM3. New tooling `Index.prf2_diagnostics()` + `Index.rescore_query()` + `scripts/generalization/analyze_prf2_drift.py`. Four low-capacity PRF2-internal mechanisms tested **on the fusion**, one global parameter set (`ROBUST_PRF_GENERALIZATION_LOG.md` §M):
+
+| mechanism | SciFact | FiQA | TREC | verdict |
+|---|---:|---:|---:|---|
+| IDF-anchored feedback docs (`p_anchor_eta`) | −0.0005 | +0.0018 | **+0.0016** | doesn't fix the targets |
+| hard-negative contrast | **+0.0149**\* | **+0.0168**\* | **−0.0213**\* | \*PRF2-standalone; destroys TREC |
+| feedback-depth stability (`p_stab_demote`) | +0.0016 | +0.0016 | **−0.0044** | fails TREC guardrail on the fusion |
+| weak-support mass cap | 0 | 0 | 0 | no effect (PRF2 has no fixed-mass pathology) |
+
+Dense-relevance TREC-COVID feedback makes every "trust the deep feedback less" heuristic backfire — the same reason a flat RM3 λ failed. **Nothing shipped.** The two knobs stay opt-in (default off = byte-identical). SciFact/FiQA would need a facet/embedding signal the classical engine lacks, or the Touché-negative BM25 safety arm.
 
 ## Artifacts
 

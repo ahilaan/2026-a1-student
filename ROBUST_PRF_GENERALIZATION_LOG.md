@@ -14,8 +14,9 @@ Production ranker (frozen, unchanged): BM25 `k1=2.4 b=0.6` → shared PRF2/RM3 �
 | Step 3 — `lambda_original` grid | **DONE** (§D) — flat λ generalises robustness but breaks the TREC guardrail. |
 | Step 4 — feedback-depth grid | **DONE** (§E) — GENUINE NEGATIVE. |
 | Step 8 — M-adaptive RM3 | **DONE · SHIP** (§F/§K) — `_RM3_ADAPT_TARGET=15` in `retrieve.py`. |
-| Steps 5–7 | not pursued (§G) — the low-capacity rule already clears the protocol. |
-| Production ranking | **CHANGED** — byte-identical on TREC-COVID + 6 datasets, Quora fixed. |
+| Steps 5–7 | not pursued for RM3 (§G). Re-targeted at PRF2 (§M): 4 mechanisms tested, **GENUINE NEGATIVE — nothing shipped**. |
+| PRF2 SciFact/FiQA drift (§M) | **GENUINE NEGATIVE** — no low-capacity PRF2 mechanism fixes it through the fusion within the TREC guardrail. |
+| Production ranking | **CHANGED (RM3 only)** — byte-identical on TREC-COVID + 6 datasets, Quora fixed. |
 
 ## A. Dataset access and conversion
 
@@ -189,3 +190,42 @@ Quora + Touché confirm the engine scales: 383k–523k documents build in second
 | **Quora** | 0.77919 | 0.77559 | 0.48631 | **0.77573** | **−0.00346** |
 
 Fusion vs BM25: mean **+0.0093** (was −0.0027), median −0.0020, **worst −0.0231** (was −0.0995), 3+/5−. The remaining SciFact/FiQA negatives are PRF2 drift, out of scope for this RM3 work.
+
+## M. PRF2 SciFact/FiQA drift — 4 mechanisms tested, GENUINE NEGATIVE
+
+After the RM3 fix, SciFact (fusion −0.02290 vs BM25) and FiQA (−0.02313) are the two worst domains. On both, **PRF2 alone is the weaker feedback arm** (SciFact PRF2 −0.02531, RM3 −0.01211; FiQA PRF2 −0.03166, RM3 −0.02618), so this is PRF2 topic drift.
+
+New research tooling: `Index.prf2_diagnostics()` (full PRF2 state + a near-tail hard-negative window + feedback-depth checkpoints, mirrors `prf2_score` — `prf2_top10` asserted identical) and `Index.rescore_query()` (weighted-BM25 re-score of the first-pass pool with an arbitrary term→weight map), driven by `scripts/generalization/analyze_prf2_drift.py`. Every candidate uses one global parameter set; all are evaluated **on the shipped fusion** (RRF of the stabilised PRF2 arm with the M-adaptive RM3 arm), because a change that improves PRF2 *standalone* does not necessarily improve the fusion — the RRF at `c=60`, depth 100 is sensitive to the exact top-20 ranks.
+
+`runs/generalization/prf2_drift*.json`, `prf2_stab.json`, `prf2_anchor.json`.
+
+### Candidate 1 — IDF-anchored feedback-document weighting (`p_anchor_eta`)
+
+Select expansion terms by `support(t)·idf(t)·(ε + Σ_d support_d(t)·A(d,q) / Σ_d support_d(t))^η`, where `A(d,q)` is the IDF-weighted original-query coverage of feedback doc `d`. **Fusion, η=1.0, one global set:**
+
+| | TREC | Touché | SciFact | FiQA | NFCorpus | ArguAna | SCIDOCS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Δ vs current fusion | **+0.0016** | **+0.0044** | −0.0005 | +0.0018 | −0.0012 | +0.0003 | −0.0005 |
+
+TREC-positive and Touché-positive, but **does not fix SciFact** (−0.0005) and only marginally FiQA. η ≥ 1.5 starts costing TREC. Adds ~0.16 ms/query (one extra feedback-doc pass to compute `A`). **Not the target fix.**
+
+### Candidate 2 — query-local hard-negative contrast
+
+`trust(t) = sigmoid( log-odds(top-F support) − log-odds(ranks F..F+120 support) )`, `weight(t) = expansion_weight · trust(t)`. **PRF2 standalone**: SciFact **+0.0149**, FiQA **+0.0168** — the strongest SciFact/FiQA fix found. **But TREC standalone −0.0213**: on a dense-relevance collection (493 rel/query) ranks 60–180 are *still mostly relevant*, so genuine expansion terms have high near-tail support too → `trust ≈ 0.5` → the useful expansion is halved. Adding a `floor` on `trust` trades the fix away linearly. **Fails the TREC guardrail by 7×.**
+
+### Candidate 3 — feedback-depth stability demotion (`p_stab_demote`)
+
+An expansion term present in `< 2` of the top `feedback_docs/6` (=10) feedback docs (equivalently: absent from the F=10 checkpoint — monotonicity collapses the 4-checkpoint rule to this one test) keeps only `stab_demote` of its weight.
+
+- **PRF2 standalone**, `stab_demote=0.3`: TREC **+0.0022**, SciFact +0.0051, FiQA +0.0091, every domain ≥ 0 (Pareto).
+- **On the fusion**, `stab_demote=0.3`: **TREC −0.0044** (fails the 0.003 guardrail), SciFact +0.0016, FiQA +0.0016. The fusion amplifies the TREC cost and dilutes the SciFact/FiQA gain. Every `stab_demote ∈ [0.0, 0.5]` costs TREC −0.004…−0.005 on the fusion.
+
+### Candidate 4 — weak-support expansion-mass cap
+
+Shrink the flat `expansion_weight` by `min(1, Σ sel / τ)`. **Zero effect on every dataset** — unlike RM3, PRF2's expansion mass already scales with the number of surviving terms (`M · expansion_weight`, no `|Q|` rescale), so there is no fixed-mass pathology to cap.
+
+### Best combination and verdict
+
+`p_anchor_eta=2.0` + `p_stab_demote=0.5` on the fusion: TREC **−0.0024** (inside the tolerable 0.003), every other domain +0.0004…+0.0031, catastrophic queries (Δ≤−0.20, 7 datasets) 142 → 129. But the SciFact fix is +0.0007 (not material), it costs TREC a real (if tolerable) 0.0024 and ~0.16 ms/query, and it stacks two mechanisms.
+
+**Decision: GENUINE NEGATIVE — nothing shipped.** No single low-capacity PRF2-internal mechanism materially reduces *both* the SciFact and FiQA fusion regressions without violating the plan's "preferred: no TREC loss" and §9 ("do not unnecessarily destabilise PRF2"). The dense-relevance TREC-COVID feedback makes every "trust the feedback less" heuristic backfire — the same reason a flat RM3 λ failed (§D). `p_stab_demote` and `p_anchor_eta` stay in `custom_scorer.cpp` (opt-in, default off = byte-identical) for the report ablation. The SciFact/FiQA transfer would need either a query-facet/embedding signal the classical engine does not have, or the BM25 safety arm (audit §E1, `evaluate_robustness.py`, still available but Touché-negative).

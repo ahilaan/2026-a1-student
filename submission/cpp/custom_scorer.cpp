@@ -1183,12 +1183,24 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, double support_frac,
                                                         bool rank_weight, double rank_c, bool tf_in_doc,
-                                                        int weight_mode, int rescore_pool) {
+                                                        int weight_mode, int rescore_pool, double stab_demote,
+                                                        double anchor_eta) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
     std::unordered_map<std::string, uint32_t> orig_qtf;
     for (auto& t : orig_tokens) ++orig_qtf[t];
+    // Original-query IDF weights, for the feedback-doc anchor A(d,q).
+    std::unordered_map<uint32_t, double> qterm_idf;
+    double q_idf_sum = 0.0;
+    if (anchor_eta > 0.0) {
+        for (auto& kv : orig_qtf) {
+            const int64_t id = index.term_id_for(kv.first);
+            if (id < 0) continue;
+            const double idf = index.term_idf(static_cast<uint32_t>(id));
+            if (idf > 0.0) { qterm_idf[static_cast<uint32_t>(id)] = idf; q_idf_sum += idf; }
+        }
+    }
 
     const int pool_n = rescore_pool > 0 ? std::max(feedback_docs, rescore_pool) : feedback_docs;
     auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
@@ -1213,14 +1225,33 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
 
     // support signal: sum over feedback docs containing w of
     //   [rank_weight ? 1/(rank_c+rank) : 1] * [tf_in_doc ? 1+ln tf(w,d) : 1]
-    std::unordered_map<uint32_t, double> support;
+    // early_count: how many of the top feedback_docs/6 docs contain w --
+    // the depth-stability signal (GENERALIZATION_AUDIT_LOG.md §L2). A term
+    // present in >=2 of the very top feedback docs is topically central;
+    // one that only appears once deeper feedback is admitted is demoted.
+    std::unordered_map<uint32_t, double> support, anchored;
     std::unordered_map<uint32_t, uint32_t> doc_count;
+    std::unordered_map<uint32_t, uint32_t> early_count;
+    const int early_window = std::max(2, feedback_docs / 6);
     for (int i = 0; i < F; ++i) {
         const double dw = rank_weight ? 1.0 / (rank_c + i + 1.0) : 1.0;
-        for (auto& term_tf : index.forward_terms(initial[i].first)) {
+        const bool early = i < early_window;
+        const InvertedIndex::ForwardRow row = index.forward_terms(initial[i].first);
+        double A = 1.0;
+        if (anchor_eta > 0.0 && q_idf_sum > 0.0) {
+            double cov = 0.0;
+            for (auto& tt : row) {
+                auto qi = qterm_idf.find(tt.first);
+                if (qi != qterm_idf.end()) cov += qi->second;
+            }
+            A = cov / q_idf_sum;
+        }
+        for (auto& term_tf : row) {
             const double tw = tf_in_doc ? (1.0 + std::log(static_cast<double>(term_tf.second))) : 1.0;
             support[term_tf.first] += dw * tw;
+            if (anchor_eta > 0.0) anchored[term_tf.first] += dw * tw * A;
             doc_count[term_tf.first] += 1;
+            if (early) early_count[term_tf.first] += 1;
         }
     }
 
@@ -1235,7 +1266,12 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
         if (is_all_digits(s)) continue;
         const double idf = index.term_idf(kv.first);
         if (idf <= 0.0) continue;
-        cands.emplace_back(kv.first, kv.second * idf);
+        double sel = kv.second * idf;
+        if (anchor_eta > 0.0) {
+            const double ratio = kv.second > 0.0 ? anchored[kv.first] / kv.second : 0.0;
+            sel *= std::pow(0.15 + ratio, anchor_eta);
+        }
+        cands.emplace_back(kv.first, sel);
     }
     const int M = std::min<int>(expansion_terms, static_cast<int>(cands.size()));
     if (M <= 0)
@@ -1246,10 +1282,190 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
 
     const double info_max = cands.front().second > 1e-12 ? cands.front().second : 1.0;
     for (auto& c : cands) {
-        const double w = weight_mode == 1 ? expansion_weight * (c.second / info_max) : expansion_weight;
+        double w = weight_mode == 1 ? expansion_weight * (c.second / info_max) : expansion_weight;
+        if (stab_demote < 1.0) {
+            const auto it = early_count.find(c.first);
+            if (it == early_count.end() || it->second < 2) w *= stab_demote;
+        }
         final_weights[index.term_for_id(c.first)] = w;
     }
     return finish();
+}
+
+Prf2Diag prf2_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b,
+                          int feedback_docs, int expansion_terms, double expansion_weight, double support_frac,
+                          bool rank_weight, double rank_c, bool tf_in_doc, int weight_mode, int rescore_pool,
+                          int hard_neg, double stab_demote) {
+    Prf2Diag out;
+    out.expansion_weight = expansion_weight;
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty()) return out;
+
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+    out.total_query_tokens = static_cast<double>(orig_tokens.size());
+
+    std::unordered_map<uint32_t, double> qterm_idf;
+    double q_idf_sum = 0.0;
+    for (auto& kv : orig_qtf) {
+        out.query_terms.push_back(kv.first);
+        const int64_t id = index.term_id_for(kv.first);
+        const double idf = id >= 0 ? index.term_idf(static_cast<uint32_t>(id)) : 0.0;
+        out.query_idf.push_back(idf);
+        out.query_df.push_back(id >= 0 ? index.term_df(static_cast<uint32_t>(id)) : 0);
+        if (id >= 0 && idf > 0.0) { qterm_idf[static_cast<uint32_t>(id)] = idf; q_idf_sum += idf; }
+    }
+
+    const int pool_n = rescore_pool > 0 ? std::max(feedback_docs, rescore_pool) : feedback_docs;
+    auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
+    if (initial.empty()) return out;
+    for (int i = 0; i < std::min<int>(10, static_cast<int>(initial.size())); ++i)
+        out.bm25_top10.push_back(index.external_id(initial[i].first));
+
+    index.ensure_forward_index();
+    const int F = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
+    out.feedback_docs_used = F;
+    const int hn_end = std::min<int>(F + std::max(0, hard_neg), static_cast<int>(initial.size()));
+    out.hard_neg_docs_used = hn_end - F;
+
+    // ---- positive feedback scan (mirrors prf2_score), with per-doc A(d,q),
+    //      anchored support, and support/doc-count checkpoints at F=10/20/40/60 ----
+    std::unordered_map<uint32_t, double> support, anchored;
+    std::unordered_map<uint32_t, uint32_t> doc_count;
+    std::unordered_map<uint32_t, double> sup_d[4];
+    std::unordered_map<uint32_t, uint32_t> dc_d[4];
+    const int ck[4] = {10, 20, 40, 60};
+    for (int i = 0; i < F; ++i) {
+        const uint32_t doc = initial[i].first;
+        const double dw = rank_weight ? 1.0 / (rank_c + i + 1.0) : 1.0;
+        double cov_idf = 0.0;
+        for (auto& tt : index.forward_terms(doc)) {
+            auto qi = qterm_idf.find(tt.first);
+            if (qi != qterm_idf.end()) cov_idf += qi->second;
+        }
+        const double A = q_idf_sum > 0.0 ? cov_idf / q_idf_sum : 0.0;
+        out.fb_ext_ids.push_back(index.external_id(doc));
+        out.fb_bm25.push_back(initial[i].second);
+        out.fb_rank_weight.push_back(dw);
+        out.fb_qcoverage.push_back(A);
+        out.fb_doclen.push_back(index.doc_length(doc));
+        for (auto& tt : index.forward_terms(doc)) {
+            const double tw = tf_in_doc ? (1.0 + std::log(static_cast<double>(tt.second))) : 1.0;
+            support[tt.first] += dw * tw;
+            anchored[tt.first] += dw * tw * A;
+            doc_count[tt.first] += 1;
+            for (int c = 0; c < 4; ++c)
+                if (i < ck[c]) { sup_d[c][tt.first] += dw * tw; dc_d[c][tt.first] += 1; }
+        }
+    }
+
+    // ---- hard-negative region scan (ranks F .. hn_end) ----
+    std::unordered_map<uint32_t, double> hn_support;
+    std::unordered_map<uint32_t, uint32_t> hn_doc_count;
+    for (int i = F; i < hn_end; ++i) {
+        const uint32_t doc = initial[i].first;
+        const double dw = rank_weight ? 1.0 / (rank_c + i + 1.0) : 1.0;
+        for (auto& tt : index.forward_terms(doc)) {
+            const double tw = tf_in_doc ? (1.0 + std::log(static_cast<double>(tt.second))) : 1.0;
+            hn_support[tt.first] += dw * tw;
+            hn_doc_count[tt.first] += 1;
+        }
+    }
+
+    // ---- candidates: exactly the shipped filter set, but keep ALL of them ----
+    const uint32_t min_sup = std::max(2u, static_cast<uint32_t>(std::ceil(support_frac * F)));
+    std::vector<std::pair<uint32_t, double>> cands;  // (tid, sel) -- for the shipped top-M
+    for (auto& kv : support) {
+        if (doc_count[kv.first] < min_sup) continue;
+        const std::string& s = index.term_for_id(kv.first);
+        if (s.size() <= 1 || orig_qtf.count(s) || is_all_digits(s)) continue;
+        const double idf = index.term_idf(kv.first);
+        if (idf <= 0.0) continue;
+        cands.emplace_back(kv.first, kv.second * idf);
+    }
+    // shipped top-M
+    const int M = std::min<int>(expansion_terms, static_cast<int>(cands.size()));
+    std::unordered_map<uint32_t, int> selected;
+    if (M > 0) {
+        auto by_sel = cands;
+        std::partial_sort(by_sel.begin(), by_sel.begin() + M, by_sel.end(),
+                           [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (int i = 0; i < M; ++i) selected[by_sel[i].first] = 1;
+    }
+    out.shipped_M = M;
+
+    for (auto& c : cands) {
+        const uint32_t tid = c.first;
+        out.cand_terms.push_back(index.term_for_id(tid));
+        out.cand_support.push_back(support[tid]);
+        out.cand_doc_count.push_back(doc_count[tid]);
+        out.cand_idf.push_back(index.term_idf(tid));
+        out.cand_df.push_back(index.term_df(tid));
+        out.cand_ctf.push_back(index.term_ctf(tid));
+        out.cand_sel.push_back(c.second);
+        out.cand_selected.push_back(selected.count(tid) ? 1 : 0);
+        out.cand_anchored_support.push_back(anchored[tid]);
+        auto hs = hn_support.find(tid);
+        out.cand_hardneg_support.push_back(hs != hn_support.end() ? hs->second : 0.0);
+        auto hd = hn_doc_count.find(tid);
+        out.cand_hardneg_doc_count.push_back(hd != hn_doc_count.end() ? hd->second : 0u);
+        out.cand_support_d10.push_back(sup_d[0].count(tid) ? sup_d[0][tid] : 0.0);
+        out.cand_support_d20.push_back(sup_d[1].count(tid) ? sup_d[1][tid] : 0.0);
+        out.cand_support_d40.push_back(sup_d[2].count(tid) ? sup_d[2][tid] : 0.0);
+        out.cand_support_d60.push_back(sup_d[3].count(tid) ? sup_d[3][tid] : 0.0);
+        out.cand_dc_d10.push_back(dc_d[0].count(tid) ? dc_d[0][tid] : 0u);
+        out.cand_dc_d20.push_back(dc_d[1].count(tid) ? dc_d[1][tid] : 0u);
+        out.cand_dc_d40.push_back(dc_d[2].count(tid) ? dc_d[2][tid] : 0u);
+        out.cand_dc_d60.push_back(dc_d[3].count(tid) ? dc_d[3][tid] : 0u);
+    }
+
+    // ---- shipped ranking ----
+    std::unordered_map<std::string, double> final_weights;
+    for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
+    if (M > 0) {
+        std::vector<std::pair<uint32_t, double>> by_sel = cands;
+        std::partial_sort(by_sel.begin(), by_sel.begin() + M, by_sel.end(),
+                           [](const auto& a, const auto& b) { return a.second > b.second; });
+        by_sel.resize(M);
+        const double info_max = by_sel.front().second > 1e-12 ? by_sel.front().second : 1.0;
+        for (auto& c : by_sel) {
+            double w = weight_mode == 1 ? expansion_weight * (c.second / info_max) : expansion_weight;
+            if (stab_demote < 1.0 && (dc_d[0].count(c.first) ? dc_d[0][c.first] : 0u) < 2u) w *= stab_demote;
+            final_weights[index.term_for_id(c.first)] = w;
+        }
+    }
+    for (auto& kv : orig_qtf) out.orig_mass_final += final_weights[kv.first];
+    for (auto& kv : final_weights)
+        if (!orig_qtf.count(kv.first)) out.exp_mass_final += kv.second;
+
+    std::vector<std::pair<std::string, double>> ranking;
+    if (rescore_pool > 0) {
+        std::vector<uint32_t> pool;
+        const int np = std::min<int>(rescore_pool, static_cast<int>(initial.size()));
+        for (int i = 0; i < np; ++i) pool.push_back(initial[i].first);
+        ranking = weighted_bm25_pool(index, final_weights, k1, b, 10, pool);
+    } else {
+        ranking = weighted_bm25_topk(index, final_weights, k1, b, 10);
+    }
+    for (auto& p : ranking) out.prf2_top10.push_back(p.first);
+    return out;
+}
+
+std::vector<std::pair<std::string, double>> rescore_query(const InvertedIndex& index, const std::string& query,
+                                                          const std::vector<std::pair<std::string, double>>& weights,
+                                                          int k, double k1, double b, int rescore_pool) {
+    std::vector<std::string> orig_tokens = index.analyze(query);
+    if (orig_tokens.empty() || k <= 0) return {};
+    std::unordered_map<std::string, uint32_t> orig_qtf;
+    for (auto& t : orig_tokens) ++orig_qtf[t];
+    const int pool_n = rescore_pool > 0 ? rescore_pool : 500;
+    auto initial = feedback_set(index, orig_qtf, k1, b, pool_n);
+    if (initial.empty()) return {};
+    std::unordered_map<std::string, double> wmap(weights.begin(), weights.end());
+    std::vector<uint32_t> pool;
+    const int np = std::min<int>(pool_n, static_cast<int>(initial.size()));
+    for (int i = 0; i < np; ++i) pool.push_back(initial[i].first);
+    return weighted_bm25_pool(index, wmap, k1, b, k, pool);
 }
 
 // Shared-work fusion of prf2_score's heuristic arm and rm3_score's
@@ -1271,7 +1487,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
-                      int rescore_pool, int r_adapt_target) {
+                      int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta) {
     using Ranking = std::vector<std::pair<std::string, double>>;
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {Ranking{}, Ranking{}};
@@ -1317,13 +1533,28 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     }
 
     // ---- shared feedback scan: one pass over initial[0 .. F_max) ----
-    // prf2 accumulators (support signal + distinct-doc count):
-    std::unordered_map<uint32_t, double> p_support;
+    // prf2 accumulators (support signal + distinct-doc count + a count
+    // restricted to the top p_feedback_docs/6 docs -- the depth-stability
+    // signal, see prf2_score / GENERALIZATION_AUDIT_LOG.md §L2):
+    std::unordered_map<uint32_t, double> p_support, p_anchored;
     std::unordered_map<uint32_t, uint32_t> p_doc_count;
+    std::unordered_map<uint32_t, uint32_t> p_early_count;
+    const int p_early_window = std::max(2, p_feedback_docs / 6);
     // rm3 accumulators (observed relevance mass + support + background):
     std::unordered_map<uint32_t, double> r_pwr_observed;
     std::unordered_map<uint32_t, uint32_t> r_doc_support;
     double r_background_mass = 0.0;
+    // original-query IDF weights for the PRF2 feedback-doc anchor A(d,q)
+    std::unordered_map<uint32_t, double> p_qterm_idf;
+    double p_q_idf_sum = 0.0;
+    if (p_anchor_eta > 0.0) {
+        for (auto& kv : orig_qtf) {
+            const int64_t id = index.term_id_for(kv.first);
+            if (id < 0) continue;
+            const double idf = index.term_idf(static_cast<uint32_t>(id));
+            if (idf > 0.0) { p_qterm_idf[static_cast<uint32_t>(id)] = idf; p_q_idf_sum += idf; }
+        }
+    }
     for (int i = 0; i < F_max; ++i) {
         const uint32_t doc = initial[i].first;
         const InvertedIndex::ForwardRow fterms = index.forward_terms(doc);
@@ -1339,10 +1570,22 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
         }
         if (i < F_p) {
             const double dw = p_rank_weight ? 1.0 / (p_rank_c + i + 1.0) : 1.0;
+            const bool p_early = i < p_early_window;
+            double A = 1.0;
+            if (p_anchor_eta > 0.0 && p_q_idf_sum > 0.0) {
+                double cov = 0.0;
+                for (auto& tt : fterms) {
+                    auto qi = p_qterm_idf.find(tt.first);
+                    if (qi != p_qterm_idf.end()) cov += qi->second;
+                }
+                A = cov / p_q_idf_sum;
+            }
             for (auto& tt : fterms) {
                 const double tw = p_tf_in_doc ? (1.0 + std::log(static_cast<double>(tt.second))) : 1.0;
                 p_support[tt.first] += dw * tw;
+                if (p_anchor_eta > 0.0) p_anchored[tt.first] += dw * tw * A;
                 p_doc_count[tt.first] += 1;
+                if (p_early) p_early_count[tt.first] += 1;
             }
         }
     }
@@ -1363,7 +1606,12 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
             if (is_all_digits(s)) continue;
             const double idf = index.term_idf(kv.first);
             if (idf <= 0.0) continue;
-            cands.emplace_back(kv.first, kv.second * idf);
+            double sel = kv.second * idf;
+            if (p_anchor_eta > 0.0) {
+                const double ratio = kv.second > 0.0 ? p_anchored[kv.first] / kv.second : 0.0;
+                sel *= std::pow(0.15 + ratio, p_anchor_eta);
+            }
+            cands.emplace_back(kv.first, sel);
         }
         const int M = std::min<int>(p_expansion_terms, static_cast<int>(cands.size()));
         if (M > 0) {
@@ -1372,8 +1620,12 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
             cands.resize(M);
             const double info_max = cands.front().second > 1e-12 ? cands.front().second : 1.0;
             for (auto& c : cands) {
-                const double w =
+                double w =
                     p_weight_mode == 1 ? p_expansion_weight * (c.second / info_max) : p_expansion_weight;
+                if (p_stab_demote < 1.0) {
+                    const auto it = p_early_count.find(c.first);
+                    if (it == p_early_count.end() || it->second < 2) w *= p_stab_demote;
+                }
                 p_final[index.term_for_id(c.first)] = w;
             }
         }

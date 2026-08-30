@@ -104,39 +104,42 @@ def run_dataset(name: str, candidates: list[dict]) -> dict:
     qrels = read_qrels(str(qrpath))
     qids = [q for q, _ in queries if q in qrels]
 
-    # runs: bm25, prf2 (fixed), rm3 per unique lambda/F, and each candidate fusion
     runs: dict[str, dict] = {"bm25": {}, "prf2": {}}
     rm3_runs: dict[tuple, dict] = {}
     cand_runs: dict[str, dict] = {c["label"]: {} for c in candidates}
 
-    # every distinct RM3 config referenced by a candidate + the frozen RM3
-    rm3_configs = {("frozen",): dict(lam=frozen._RM3_LAMBDA_ORIG, F=frozen._RM3_FEEDBACK_DOCS, adapt=0)}
+    # a fusion config is (F, lambda, adapt_target, stab_demote); "frozen"
+    # RM3 (adapt 0, stab 1.0) is always present so per_query_summary vs
+    # BM25 and the frozen 2-arm fusion "current" both resolve.
+    def _key(c):
+        return (c.get("feedback_docs", frozen._RM3_FEEDBACK_DOCS),
+                c.get("lambda_orig", frozen._RM3_LAMBDA_ORIG),
+                c.get("adapt_target", 0), c.get("stab_demote", 1.0), c.get("anchor_eta", 0.0))
+    frozen_key = (frozen._RM3_FEEDBACK_DOCS, frozen._RM3_LAMBDA_ORIG, 0, 1.0, 0.0)
+    fusion_configs = {frozen_key: "frozen"}
     for c in candidates:
-        rm3_configs[c["rm3_key"]] = dict(lam=c.get("lambda_orig", frozen._RM3_LAMBDA_ORIG),
-                                         F=c.get("feedback_docs", frozen._RM3_FEEDBACK_DOCS),
-                                         adapt=c.get("adapt_target", 0))
+        fusion_configs.setdefault(_key(c), c["label"])
 
     t0 = time.perf_counter()
     for qid, text in queries:
         runs["bm25"][qid] = cpp.bm25_score(text, DEPTH, frozen._BM25_K1, frozen._BM25_B)
-        prf2 = None
-        per_cfg_rm3 = {}
-        for key, cfg in rm3_configs.items():
+        prf2_by_key, rm3_by_key = {}, {}
+        for key in fusion_configs:
+            F, lam, adapt, stab, anch = key
             p, r = cpp.prf2_rm3_fusion_score(
                 text, DEPTH, frozen._BM25_K1, frozen._BM25_B,
                 frozen._PRF2_FEEDBACK_DOCS, frozen._PRF2_EXPANSION_TERMS, frozen._PRF2_EXPANSION_WEIGHT,
                 frozen._PRF2_SUPPORT_FRAC, True, frozen._PRF2_RANK_C, True, 0,
-                cfg["F"], frozen._RM3_FEEDBACK_TERMS, cfg["lam"], frozen._RM3_MU, 1.0, False, 60.0,
-                frozen._RM3_IDF_WEIGHT, frozen._RM3_MIN_SUPPORT, frozen._PRF2_RESCORE_POOL, cfg["adapt"],
+                F, frozen._RM3_FEEDBACK_TERMS, lam, frozen._RM3_MU, 1.0, False, 60.0,
+                frozen._RM3_IDF_WEIGHT, frozen._RM3_MIN_SUPPORT, frozen._PRF2_RESCORE_POOL, adapt, stab, anch,
             )
-            if prf2 is None:
-                prf2 = p
-            per_cfg_rm3[key] = r
+            prf2_by_key[key], rm3_by_key[key] = p, r
             rm3_runs.setdefault(key, {})[qid] = r[:10]
-        runs["prf2"][qid] = prf2[:10]
+        runs["prf2"][qid] = prf2_by_key[frozen_key][:10]
         for c in candidates:
+            k = _key(c)
             cand_runs[c["label"]][qid] = _rrf(
-                prf2, per_cfg_rm3[c["rm3_key"]], runs["bm25"][qid],
+                prf2_by_key[k], rm3_by_key[k], runs["bm25"][qid],
                 c.get("w_rm3", frozen._FUSION_W), c.get("w_bm25", 0.0))
     elapsed = time.perf_counter() - t0
 
@@ -173,22 +176,32 @@ def run_dataset(name: str, candidates: list[dict]) -> dict:
 
 def build_candidates(experiment: str) -> list[dict]:
     frz = frozen._RM3_LAMBDA_ORIG
-    cands = [{"label": "current", "rm3_key": ("frozen",)}]  # 2-arm fusion at frozen params
+    cands = [{"label": "current"}]  # frozen 2-arm fusion
     if experiment == "lambda_grid":
         for lam in (frz, 0.6, 0.7, 0.8, 0.9):
-            cands.append({"label": f"rm3_lambda_{lam}", "rm3_key": ("lambda", lam),
-                          "lambda_orig": lam})
+            cands.append({"label": f"rm3_lambda_{lam}", "lambda_orig": lam})
     elif experiment == "depth_grid":
         for F in (5, 10, 20, 40, 60):
-            cands.append({"label": f"rm3_F_{F}", "rm3_key": ("F", F), "feedback_docs": F})
+            cands.append({"label": f"rm3_F_{F}", "feedback_docs": F})
     elif experiment == "adapt_lambda":
-        # M-adaptive original-query preservation: lambda_eff = 1 - (1-lambda_base)*min(1, M/T)
         for T in (8, 10, 12, 15, 20):
-            cands.append({"label": f"adapt_T{T}", "rm3_key": ("adapt", T), "adapt_target": T})
-        # combined with a small BM25 safety arm on top of the T=15 adaptive RM3
+            cands.append({"label": f"adapt_T{T}", "adapt_target": T})
         for wb in (0.05, 0.1):
-            cands.append({"label": f"adapt_T15_bm25_{wb}", "rm3_key": ("adapt", 15),
-                          "adapt_target": 15, "w_bm25": wb})
+            cands.append({"label": f"adapt_T15_bm25_{wb}", "adapt_target": 15, "w_bm25": wb})
+    elif experiment == "prf2_stab":
+        # PRF2 depth-stability demotion, always on top of the SHIPPED adaptive RM3 (T=15).
+        cands.append({"label": "adapt_only", "adapt_target": 15})
+        for sd in (0.5, 0.4, 0.3, 0.2, 0.0):
+            cands.append({"label": f"adapt_stab{sd}", "adapt_target": 15, "stab_demote": sd})
+        for sd in (0.5, 0.3):
+            cands.append({"label": f"adapt_stab{sd}_bm25.1", "adapt_target": 15, "stab_demote": sd, "w_bm25": 0.1})
+    elif experiment == "prf2_anchor":
+        cands.append({"label": "adapt_only", "adapt_target": 15})
+        for e in (0.5, 1.0, 1.5, 2.0, 3.0):
+            cands.append({"label": f"adapt_anchor{e}", "adapt_target": 15, "anchor_eta": e})
+        for e in (1.0, 2.0):
+            cands.append({"label": f"adapt_anch{e}_bm25.1", "adapt_target": 15, "anchor_eta": e, "w_bm25": 0.1})
+        cands.append({"label": "adapt_anch2_stab0.5", "adapt_target": 15, "anchor_eta": 2.0, "stab_demote": 0.5})
     else:
         raise SystemExit(f"unknown experiment {experiment!r}")
     return cands

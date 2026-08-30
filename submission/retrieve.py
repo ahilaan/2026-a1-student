@@ -77,6 +77,19 @@ _PRF2_SUPPORT_FRAC = 0.20
 _PRF2_RANK_C = 10.0
 _PRF2_RESCORE_POOL = 500  # same pooled final re-score as the RM3 arm
 
+# PRF2 arm robustification: NOT SHIPPED. The SciFact / FiQA negative
+# transfer (fusion −0.023 nDCG@10 vs BM25 each) is PRF2 topic drift, but
+# no low-capacity PRF2-internal mechanism fixes it through the RRF fusion
+# without violating the TREC-COVID guardrail — depth-stability demotion
+# (_PRF2_STAB_DEMOTE) helps SciFact/FiQA fusion +0.0016 but costs TREC
+# −0.0044; hard-negative contrast fixes SciFact/FiQA (+0.015/+0.017) but
+# destroys TREC (−0.021); IDF-anchored feedback docs (_PRF2_ANCHOR_ETA)
+# help TREC/Touché but not SciFact. The knobs stay in custom_scorer.cpp
+# (opt-in, default off = byte-identical) for the report ablation. See
+# ROBUST_PRF_GENERALIZATION_LOG.md §M.
+_PRF2_STAB_DEMOTE = 1.0
+_PRF2_ANCHOR_ETA = 0.0
+
 # --- Arm 2: an RM3-style weighted relevance model (rm3_score) with the
 # Codex background-smoothing fix. The heuristic arm above and this
 # probabilistic model make different mistakes; RM3 recovers topics where
@@ -207,7 +220,8 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         r_feedback_docs=_RM3_FEEDBACK_DOCS, r_feedback_terms=_RM3_FEEDBACK_TERMS,
         r_lambda_orig=_RM3_LAMBDA_ORIG, r_mu=_RM3_MU, r_idf_weight=_RM3_IDF_WEIGHT,
         r_min_support=_RM3_MIN_SUPPORT, rescore_pool=_PRF2_RESCORE_POOL,
-        r_adapt_target=_RM3_ADAPT_TARGET,
+        r_adapt_target=_RM3_ADAPT_TARGET, p_stab_demote=_PRF2_STAB_DEMOTE,
+        p_anchor_eta=_PRF2_ANCHOR_ETA,
     )
     if not rm3_ranked:
         return prf_ranked[:k]

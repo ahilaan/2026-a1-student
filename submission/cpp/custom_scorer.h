@@ -52,6 +52,55 @@ struct Rm3Diag {
     std::vector<std::string> bm25_top10;
 };
 
+// Full internal state of one PRF2 query for the SciFact/FiQA negative-
+// transfer diagnosis (scripts/generalization/analyze_prf2_drift.py).
+// Mirrors prf2_score's shipped math and additionally records the
+// hard-negative region and multi-depth support needed to prototype the
+// candidate robustifications (anchored feedback docs, hard-negative
+// contrast, weak-support mass limiting, depth stability). Not on any
+// production path.
+struct Prf2Diag {
+    std::vector<std::string> query_terms;
+    std::vector<double> query_idf;
+    std::vector<uint64_t> query_df;
+    double total_query_tokens = 0.0;
+
+    std::vector<std::string> fb_ext_ids;    // top-F feedback docs (BM25 order)
+    std::vector<double> fb_bm25;
+    std::vector<double> fb_rank_weight;     // dw = 1/(rank_c + i + 1)
+    std::vector<double> fb_qcoverage;       // IDF-weighted original-query coverage A(d,q) in [0,1]
+    std::vector<uint32_t> fb_doclen;
+    int feedback_docs_used = 0;
+    int hard_neg_docs_used = 0;             // docs scanned in the near-tail region [F, F+hard_neg)
+
+    // every candidate that passes the shipped base filters (support gate,
+    // not-orig, len>1, not all-digits, idf>0), NOT just the shipped top-M
+    std::vector<std::string> cand_terms;
+    std::vector<double> cand_support;       // shipped support: sum over top-F of dw * (1+ln tf)
+    std::vector<uint32_t> cand_doc_count;   // # of top-F docs containing it
+    std::vector<double> cand_idf;
+    std::vector<uint64_t> cand_df;
+    std::vector<uint64_t> cand_ctf;
+    std::vector<double> cand_sel;           // support * idf  (shipped selection score)
+    std::vector<int> cand_selected;         // 1 if in the shipped top-M
+
+    std::vector<double> cand_anchored_support;    // sum over top-F of dw*(1+ln tf)*A(d,q)
+    std::vector<double> cand_hardneg_support;     // same support signal over the [F, F+hard_neg) region
+    std::vector<uint32_t> cand_hardneg_doc_count;
+
+    // cumulative support / doc-count at feedback-depth checkpoints
+    std::vector<double> cand_support_d10, cand_support_d20, cand_support_d40, cand_support_d60;
+    std::vector<uint32_t> cand_dc_d10, cand_dc_d20, cand_dc_d40, cand_dc_d60;
+
+    int shipped_M = 0;
+    double expansion_weight = 0.0;
+    double orig_mass_final = 0.0;
+    double exp_mass_final = 0.0;
+
+    std::vector<std::string> prf2_top10;
+    std::vector<std::string> bm25_top10;
+};
+
 // submission/cpp/custom_scorer.{h,cpp} — optional, experimental scorers
 // (assignment Section 4.1: "any linear or non-linear combination of the
 // above signals... this is where separation in the leaderboard tends to
@@ -221,6 +270,22 @@ Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, do
                         int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight,
                         double rank_c, double idf_weight, double min_support, int rescore_pool, int adapt_target);
 
+// Research-only PRF2 diagnostics (see analyze_prf2_drift.py). `hard_neg`
+// is the number of near-tail feedback documents (ranks F .. F+hard_neg)
+// whose vocabulary is used as a query-local negative background.
+Prf2Diag prf2_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b,
+                          int feedback_docs, int expansion_terms, double expansion_weight, double support_frac,
+                          bool rank_weight, double rank_c, bool tf_in_doc, int weight_mode, int rescore_pool,
+                          int hard_neg, double stab_demote = 1.0);
+
+// Research-only: weighted-BM25 re-score of `query`'s first-pass BM25
+// top-`rescore_pool` with a fully-specified term->weight map (original
+// query terms included). Lets analyze_prf2_drift.py evaluate any
+// Python-computed expansion set without a bespoke C++ scorer.
+std::vector<std::pair<std::string, double>> rescore_query(const InvertedIndex& index, const std::string& query,
+                                                          const std::vector<std::pair<std::string, double>>& weights,
+                                                          int k, double k1, double b, int rescore_pool);
+
 // prf2_score — the shipped heuristic prf_score with the weighted-evidence
 // knobs from PLAN P1 §6 opened up (prf_score itself stays frozen as the
 // tested fallback / ensemble member):
@@ -238,11 +303,17 @@ Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, do
 //                       (informativeness / max informativeness) -- the
 //                       stronger candidates get proportionally more.
 // Selection score is always (support signal) * IDF(w).
+// stab_demote < 1.0 (generalization endgame): depth-stability weighting.
+// An expansion term present in < 2 of the top feedback_docs/6 feedback
+// documents is a late-emerging (drift-prone) term -- multiply its
+// expansion weight by stab_demote. stab_demote = 1.0 keeps the frozen
+// model. Reduces SciFact/FiQA negative transfer; TREC-COVID ~unchanged.
 std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int expansion_terms,
                                                         double expansion_weight, double support_frac,
                                                         bool rank_weight, double rank_c, bool tf_in_doc,
-                                                        int weight_mode, int rescore_pool = 0);
+                                                        int weight_mode, int rescore_pool = 0,
+                                                        double stab_demote = 1.0, double anchor_eta = 0.0);
 
 // Shared-work combination of prf2_score and rm3_score for the shipped
 // PRF2 ⊕ RM3 reciprocal-rank fusion (submission/retrieve.py). Returns the
@@ -259,7 +330,8 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
-                      int rescore_pool, int r_adapt_target = 0);
+                      int rescore_pool, int r_adapt_target = 0, double p_stab_demote = 1.0,
+                      double p_anchor_eta = 0.0);
 
 // Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
 // reranker over a BM25 top-`pool` candidate set (absent query terms
