@@ -263,3 +263,64 @@ keep `student-generalized` as the fallback if a probe shows TREC-COVID-like
 private data or if the final evaluation is stated to use yet another unseen
 dataset. Both branches share the systems engine and the M-adaptive-RM3 + P3
 robustness fixes.
+
+## M. Selection sensitivity (no new ranker — cached portfolio only)
+
+`scripts/generalization/portfolio_sensitivity.py` over 28 curated configs ×
+5 BM25 `k1` values (140 cached evaluations, `portfolio_sens_k*.json`). Each
+config re-scored under 7 objective weightings and 8 leave-one-dataset-out
+folds. **Neighbourhood** = `k1 ∈ [1.5,2.1]`, BM25 arm `∈ [0.15,0.45]`,
+PRF2\* `≥ 0.85`, RM3 `∈ [0.55,0.75]` (52 of the 140 configs).
+
+### Objective scenarios — winner
+
+| scenario | winner | in nbhd? | nbhd-best gap |
+|---|---|:--:|---:|
+| current-proxy (.20/.20/.20/.15/…) | `k1.8 / b0.3·p1.0·r0.65` | **yes** | — |
+| ad-hoc-heavy (Touché .30) | `k1.8 / b0.2·p1.0·r0.65` | **yes** | — |
+| equal-domain (.125 each) | `k≈1.5 / 2-arm p1.0·r0.4` | no | −0.0002 |
+| sparse-heavy (FiQA .25, SciFact .20) | `k≈1.5 / 2-arm p1.0·r0.4` | no | −0.0005 |
+| no-Touché (weight → 0, renorm) | `k≈1.5 / b0.6·p0.6·r0.5` | no | −0.0004 |
+| no-TREC (weight → 0, renorm) | `k1.6 / b0.75·p1.0·r0.6` | no | −0.0001 |
+| BM25-lean (FiQA/SciFact/SCIDOCS heavy) | `k≈1.5 / 2-arm p1.0·r0.4` | no | −0.0004 |
+
+### Leave-one-dataset-out (current-proxy weights, target removed + renorm)
+
+| held out | winner (all 140) | in nbhd? | nbhd-restricted winner | gap |
+|---|---|:--:|---|---:|
+| FiQA | `k1.8 / b0.2·p1.0·r0.65` | **yes** | (same) | — |
+| SciFact | `k1.8 / b0.2·p1.0·r0.65` | **yes** | (same) | — |
+| SCIDOCS | `k1.8 / b0.3·p1.0·r0.65` | **yes** | (same) | — |
+| NFCorpus | `k1.8 / b0.2·p1.0·r0.7` | **yes** | (same) | — |
+| ArguAna | `k1.8 / b0.2·p1.0·r0.7` | **yes** | (same) | — |
+| Quora | `k1.8 / b0.3·p1.0·r0.65` | **yes** | (same) | — |
+| TREC | `k1.6 / b0.75·p1.0·r0.6` | no | `k1.8 / b0.4·p0.9·r0.7` | −0.0001 |
+| Touché | `k≈1.5 / b0.6·p0.6·r0.5` | no | `k2.0 / b0.3·p1.0·r0.65` | −0.0004 |
+
+### Verdict — the neighbourhood is robust; the candidate is not Touché-driven
+
+- **2 of 7 scenarios and 6 of 8 LODO folds select the neighbourhood
+  outright.** Every scenario/fold that doesn't is won by a config **within
+  0.0001–0.0005 weighted-proxy** of the best neighbourhood config — i.e.
+  choosing `k1≈1.8 / BM25 0.2–0.4 / PRF2\* ~1 / RM3 0.6–0.7` costs
+  essentially nothing anywhere.
+- The out-of-neighbourhood "winners" are all still **retuned-`k1` + feedback**:
+  either the same fusion minus the explicit BM25 arm (the retuned `k1` does
+  BM25's job), or a slightly heavier BM25 arm (0.4–0.75). No scenario
+  selects a BM25-dominant or feedback-free ranker.
+- **The feared outcome does not occur.** `BM25 1.0 / PRF2 0 / RM3 0.2`
+  ranks **#131–134 / 140** (wProxy ≈ 0.454) and `BM25-only` ranks
+  **#135–140** (≈ 0.449) — nowhere near winning even in `no-Touché` or
+  `no-TREC`. Removing Touché nudges the BM25 arm from ~0.3 to ~0.5–0.6, not
+  to 1.0, and PRF2\* stays at full weight.
+- The only parameter the objective genuinely moves is the **BM25 arm weight**
+  (0.2 when TREC/Touché matter more → 0.5–0.75 when they matter less) and
+  whether `b` is 0.6 or ~0.75. `k1 ≈ 1.5–1.8`, `PRF2\* ≈ 1.0`, `RM3 ≈ 0.5–0.7`
+  are stable across every objective tried.
+
+Per the plan's stop rule and the instruction ("if yes, stop immediately"):
+**stopped.** `student-competition` (`k1=1.8, RRF(BM25 0.30, PRF2\* 1.0,
+RM3 0.65)`) sits at the centre of a wide, objective-robust plateau.
+(Caveat: `_gen`/`2-arm` configs shown at `k1 ≠ 2.4` are 2-arm fusions on the
+retuned BM25 cache, **not** the real generalized production, which is
+`k2.4 / 2-arm` at wProxy 0.4665 — rank #97.)
