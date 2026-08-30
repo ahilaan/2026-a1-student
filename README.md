@@ -170,8 +170,8 @@ plus the additional tests this submission adds
 (`tests/test_required_components.py`,
 `tests/test_persistence_robustness.py`,
 `tests/test_compression_equivalence.py`,
-`tests/test_retrieve_fusion.py`, `tests/test_build_parallel.py`) — 83
-tests total (one full-corpus equivalence check is opt-in via
+`tests/test_retrieve_fusion.py`, `tests/test_build_parallel.py`) — 84
+tests total (one further full-corpus equivalence check is opt-in via
 `PHASE2_FULL_CORPUS_TEST=1`).
 
 ## Where the code lives
