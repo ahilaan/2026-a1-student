@@ -1,6 +1,6 @@
 # Cross-Dataset Generalization Audit
 
-Status: **8 collections evaluated frozen (6-dataset audit + Quora 523k + Touché v2 383k). Quora decisively reproduces a corrected-RM3 collapse (−0.29 nDCG@10); diagnosed and FIXED — see §K and `ROBUST_PRF_GENERALIZATION_LOG.md`. The shipped fusion is byte-identical on TREC-COVID + the 6 other datasets and recovers Quora to −0.003 vs BM25.** CQADupStack Android still deferred (5.34 GB upstream archive). Robust04 abandoned (licensed disks 4/5 unobtainable).  
+Status: **8 collections evaluated frozen (6-dataset audit + Quora 523k + Touché v2 383k). Two generalization fixes shipped: (1) M-adaptive RM3 (§K) — fixes the Quora corrected-RM3 collapse (−0.29 → −0.003 vs BM25), byte-identical on TREC-COVID + 6 datasets; (2) P3 result-side PRF2 coverage modulation (`FINAL_PRF2_ROBUSTNESS_LOG.md`, `_PRF2_COV_GAMMA = 0.25`) — SciFact +0.0055 / FiQA +0.0044, TREC-COVID −0.0028 (inside guardrail). Frozen ranking digest now `dd8360661f5fff64…`.** CQADupStack Android still deferred (5.34 GB upstream archive). Robust04 abandoned (licensed disks 4/5 unobtainable).  
 Frozen reference: git `f544589`, tags `generalization-baseline-0.7501` / `robust-prf-baseline-0.7501`  
 Production ranker: BM25 (`k1=2.4`, `b=0.6`) -> shared PRF2/RM3 -> two-arm RRF (`PRF2=1.0`, `RM3=0.4`, `c=60`, depth 100)
 
@@ -243,7 +243,19 @@ After the RM3 fix, SciFact (−0.02290) and FiQA (−0.02313) are the worst doma
 | feedback-depth stability (`p_stab_demote`) | +0.0016 | +0.0016 | **−0.0044** | fails TREC guardrail on the fusion |
 | weak-support mass cap | 0 | 0 | 0 | no effect (PRF2 has no fixed-mass pathology) |
 
-Dense-relevance TREC-COVID feedback makes every "trust the deep feedback less" heuristic backfire — the same reason a flat RM3 λ failed. **Nothing shipped.** The two knobs stay opt-in (default off = byte-identical). SciFact/FiQA would need a facet/embedding signal the classical engine lacks, or the Touché-negative BM25 safety arm.
+Dense-relevance TREC-COVID feedback makes every "trust the deep feedback less" heuristic backfire — the same reason a flat RM3 λ failed. Round-1: **nothing shipped**; the two knobs stay opt-in (default off = byte-identical).
+
+### PRF2 SciFact/FiQA drift — round 2 (result-side), P3 SHIPPED
+
+`FINAL_PRF2_ROBUSTNESS_LOG.md` (plan `CLAUDE_FINAL_PRF2_ROBUSTNESS_PASS.md`). Round 2 attacks *result-level* drift — a candidate over-promoted by expansion-term matches despite weak original-query evidence — not feedback-set conservatism. Three result-side regularizers on the PRF2 arm of `prf2_rm3_fusion_score` (all default 0 = frozen):
+
+| mechanism | verdict |
+|---|---|
+| P1 per-doc expansion cap (`p_exp_cap_rho`) | GENUINE NEGATIVE — ρ=0.5 helps SciFact/FiQA + slashes catastrophic queries but TREC −0.019; ρ=1.0 TREC-safe but doesn't fix FiQA |
+| P2 BM25-rank prior on the PRF2 arm only (`p_bm25_reg_beta`) | GENUINE NEGATIVE — same wall (β=0.2 → TREC −0.006; β=0.1 inert) |
+| **P3 result-side coverage modulation (`p_cov_gamma`)** | **GENUINE IMPROVEMENT · SHIPPED at γ=0.25** |
+
+P3 scales each candidate's expansion score by `0.5 + 0.5·C(d,q)^0.25`, `C` = IDF-weighted original-query coverage of the doc. Fusion, one global set: **SciFact −0.0229 → −0.0174 (+0.0055), FiQA −0.0231 → −0.0187 (+0.0044)**, NFCorpus flips positive, Touché/Quora/SCIDOCS ≥ 0; TREC-COVID dev nDCG@10 0.75013 → 0.74732 (−0.0028, inside the 0.003 guardrail; MAP +0.00002). Mean domain gain vs BM25 +0.0093 → +0.0107, worst −0.0231 → −0.0187, catastrophic queries (Δ≤−0.20, 8 collections) 251 → 236. Zero index bytes, +0.05 ms/query, LODO-stable. `retrieve.py` `_PRF2_COV_GAMMA = 0.25`; new frozen ranking digest `dd8360661f5fff64…`.
 
 ## Artifacts
 

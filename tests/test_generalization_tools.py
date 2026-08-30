@@ -85,6 +85,39 @@ def test_rm3_adapt_target_shrinks_expansion_only_when_candidates_are_few(tmp_pat
         assert [doc for doc, _s in cpp.rm3_score(q, 10, *base, 0)] == frozen_top
 
 
+def test_prf2_fusion_result_side_regularizers_reproduce_and_engage(tmp_path):
+    """FINAL_PRF2_ROBUSTNESS_PASS P1/P2/P3 knobs on prf2_rm3_fusion_score:
+    every disabled setting is byte-identical to the frozen fusion, and the
+    per-document expansion cap / BM25-rank prior / coverage modulation all
+    only ever touch the PRF2 arm (RM3 arm stays byte-identical)."""
+    idx = InvertedIndex()
+    idx.build_from_path(_TOY, remove_stopwords=True, stem=True)
+    d = tmp_path / "toy_idx"
+    d.mkdir()
+    idx.save(str(d))
+    cpp = InvertedIndex.load(str(d))._cpp
+    # (k1,b, p_fd,p_et,p_ew,p_sf, p_rw,p_rc,p_tid,p_wm, r_fd,r_ft,r_lo,r_mu,r_temp,
+    #  r_rw,r_rc,r_iw,r_ms, rescore_pool, r_adapt_target, p_stab_demote, p_anchor_eta)
+    base = (2.4, 0.6, 60, 30, 0.20, 0.20, True, 10.0, True, 0,
+            50, 15, 0.5, 1000.0, 1.0, False, 60.0, 0.5, 0.15, 500, 15, 1.0, 0.0)
+    ids = lambda ranking: [d for d, _s in ranking]
+    for q in ("information retrieval index", "cats and dogs", "python programming language"):
+        p0, r0 = cpp.prf2_rm3_fusion_score(q, 20, *base)
+        # all three regularizers explicitly disabled -> BYTE-identical
+        # (scores included): this is the exact-reproduction path.
+        p_off, r_off = cpp.prf2_rm3_fusion_score(q, 20, *base, 0.0, 0.0, 0.0)
+        assert p_off == p0 and r_off == r0
+        # rho = infinity (huge) never binds the cap; the score decomposition
+        # re-sums S_orig + S_exp so the last ULP can differ, but the ranked
+        # doc order is unchanged.
+        p_inf, _ = cpp.prf2_rm3_fusion_score(q, 20, *base, 1e12, 0.0, 0.0)
+        assert ids(p_inf) == ids(p0)
+        # each engaged knob leaves the RM3 arm byte-identical
+        for extra in ((0.5, 0.0, 0.0), (0.0, 0.2, 0.0), (0.0, 0.0, 0.5)):
+            _pe, re = cpp.prf2_rm3_fusion_score(q, 20, *base, *extra)
+            assert re == r0, f"RM3 arm changed by PRF2 regularizer {extra}"
+
+
 def test_prf2_diagnostics_and_knobs_are_off_by_default(tmp_path):
     """prf2_diagnostics mirrors prf2_score; the p_stab_demote / p_anchor_eta
     knobs are byte-identical to the frozen PRF2 at their default values."""

@@ -14,9 +14,10 @@ Production ranker (frozen, unchanged): BM25 `k1=2.4 b=0.6` → shared PRF2/RM3 �
 | Step 3 — `lambda_original` grid | **DONE** (§D) — flat λ generalises robustness but breaks the TREC guardrail. |
 | Step 4 — feedback-depth grid | **DONE** (§E) — GENUINE NEGATIVE. |
 | Step 8 — M-adaptive RM3 | **DONE · SHIP** (§F/§K) — `_RM3_ADAPT_TARGET=15` in `retrieve.py`. |
-| Steps 5–7 | not pursued for RM3 (§G). Re-targeted at PRF2 (§M): 4 mechanisms tested, **GENUINE NEGATIVE — nothing shipped**. |
-| PRF2 SciFact/FiQA drift (§M) | **GENUINE NEGATIVE** — no low-capacity PRF2 mechanism fixes it through the fusion within the TREC guardrail. |
-| Production ranking | **CHANGED (RM3 only)** — byte-identical on TREC-COVID + 6 datasets, Quora fixed. |
+| Steps 5–7 | not pursued for RM3 (§G). Re-targeted at PRF2 (§M): 4 feedback-set mechanisms, **GENUINE NEGATIVE**. |
+| PRF2 SciFact/FiQA drift — round 1 (§M) | **GENUINE NEGATIVE** — no low-capacity feedback-set mechanism fixes it through the fusion within the TREC guardrail. |
+| PRF2 SciFact/FiQA drift — round 2 (`FINAL_PRF2_ROBUSTNESS_LOG.md`) | **P3 result-side coverage modulation SHIPPED** (`_PRF2_COV_GAMMA = 0.25`): SciFact +0.0055 / FiQA +0.0044 on the fusion, TREC-COVID −0.0028 (inside guardrail), 5 other domains ≥ 0. P1 (per-doc expansion cap) / P2 (BM25-rank prior) both GENUINE NEGATIVE. |
+| Production ranking | **CHANGED** — RM3 M-adaptive (byte-identical on TREC-COVID + 6 datasets, Quora fixed) + PRF2 P3 coverage (TREC-COVID −0.0028, SciFact/FiQA materially better). Frozen digest `dd8360661f5fff64…`. |
 
 ## A. Dataset access and conversion
 
@@ -228,4 +229,14 @@ Shrink the flat `expansion_weight` by `min(1, Σ sel / τ)`. **Zero effect on ev
 
 `p_anchor_eta=2.0` + `p_stab_demote=0.5` on the fusion: TREC **−0.0024** (inside the tolerable 0.003), every other domain +0.0004…+0.0031, catastrophic queries (Δ≤−0.20, 7 datasets) 142 → 129. But the SciFact fix is +0.0007 (not material), it costs TREC a real (if tolerable) 0.0024 and ~0.16 ms/query, and it stacks two mechanisms.
 
-**Decision: GENUINE NEGATIVE — nothing shipped.** No single low-capacity PRF2-internal mechanism materially reduces *both* the SciFact and FiQA fusion regressions without violating the plan's "preferred: no TREC loss" and §9 ("do not unnecessarily destabilise PRF2"). The dense-relevance TREC-COVID feedback makes every "trust the feedback less" heuristic backfire — the same reason a flat RM3 λ failed (§D). `p_stab_demote` and `p_anchor_eta` stay in `custom_scorer.cpp` (opt-in, default off = byte-identical) for the report ablation. The SciFact/FiQA transfer would need either a query-facet/embedding signal the classical engine does not have, or the BM25 safety arm (audit §E1, `evaluate_robustness.py`, still available but Touché-negative).
+**Round-1 decision: GENUINE NEGATIVE — nothing shipped.** No single low-capacity *feedback-set* mechanism materially reduces *both* the SciFact and FiQA fusion regressions without violating the TREC guardrail. `p_stab_demote` / `p_anchor_eta` stay opt-in (default off = byte-identical).
+
+## N. Round 2 — result-side PRF2 regularization → P3 SHIPPED
+
+`FINAL_PRF2_ROBUSTNESS_LOG.md` (plan `CLAUDE_FINAL_PRF2_ROBUSTNESS_PASS.md`). Round 2 targets *result-level* drift — a candidate over-promoted by expansion-term matches despite weak original-query evidence — rather than more feedback-set conservatism. Three regularizers on the PRF2 arm of `prf2_rm3_fusion_score` (all default 0 = frozen):
+
+- **P1** per-document expansion cap `S' = S_orig + min(S_exp, ρ·(S_orig + 0.01·S^BM25_top1))` (`p_exp_cap_rho`): **GENUINE NEGATIVE**. ρ=0.5 → SciFact +0.0063 / FiQA +0.0033 and big catastrophic-query cuts, but TREC −0.019; ρ=1.0 TREC-safe (−0.001) + Touché +0.010 but FiQA +0.0002. No ρ fixes both targets within the guardrail.
+- **P2** BM25-rank prior on the PRF2 arm only, `R*(d) = 1/(60+r_PRF2) + β/(60+r_BM25)` (`p_bm25_reg_beta`): **GENUINE NEGATIVE**. β=0.2 → FiQA +0.0040 but TREC −0.006; β=0.1 inside guardrail but sub-material. (Distinct from round-1's outer `RRF(PRF2,RM3,BM25)` — regularizes only the one unstable arm — but hits the same wall.)
+- **P3** result-side coverage modulation: `S_exp ·= 0.5 + 0.5·C(d,q)^γ`, `C(d,q) = Σ_{t∈q∩d}IDF(t)/Σ_{t∈q}IDF(t)` (`p_cov_gamma`): **GENUINE IMPROVEMENT · SHIPPED at γ=0.25.**
+
+P3 γ grid, Δ vs the shipped adaptive-RM3 fusion: guardrail-feasible set {0, 0.15, 0.25} (γ≥0.35 → TREC < −0.003), γ=0.25 dominates. **γ=0.25**: SciFact −0.0229→−0.0174 (+0.0055), FiQA −0.0231→−0.0187 (+0.0044), NFCorpus −0.0005→+0.0013, Touché +0.0018, Quora +0.0002, SCIDOCS +0.0005, ArguAna −0.0003; TREC-COVID dev nDCG@10 0.75013→0.74732 (−0.0028, MAP +0.00002). Mean domain gain vs BM25 +0.0093→+0.0107, worst −0.0231→−0.0187, +dom 3→4, catastrophic queries (Δ≤−0.20, 8 collections) 251→236. Zero index bytes, +0.05 ms/query (dense O(1) probe), LODO-stable (γ=0.25 is the guardrail-feasible pick holding out any non-TREC domain). No stack beats P3 alone inside the guardrail. `retrieve.py` `_PRF2_COV_GAMMA = 0.25`; frozen ranking digest `e10e36ef…` → `dd8360661f5fff64…`, reference run `runs/codex_audit/p3_ship_full.{json,trec}`.

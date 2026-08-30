@@ -108,14 +108,16 @@ def run_dataset(name: str, candidates: list[dict]) -> dict:
     rm3_runs: dict[tuple, dict] = {}
     cand_runs: dict[str, dict] = {c["label"]: {} for c in candidates}
 
-    # a fusion config is (F, lambda, adapt_target, stab_demote); "frozen"
-    # RM3 (adapt 0, stab 1.0) is always present so per_query_summary vs
-    # BM25 and the frozen 2-arm fusion "current" both resolve.
+    # a fusion config is (F, lambda, adapt_target, stab_demote, anchor_eta,
+    # exp_cap_rho, bm25_reg_beta, cov_gamma); "frozen" RM3 (adapt 0, all
+    # regularizers off) is always present so per_query_summary vs BM25 and
+    # the frozen 2-arm fusion "current" both resolve.
     def _key(c):
         return (c.get("feedback_docs", frozen._RM3_FEEDBACK_DOCS),
                 c.get("lambda_orig", frozen._RM3_LAMBDA_ORIG),
-                c.get("adapt_target", 0), c.get("stab_demote", 1.0), c.get("anchor_eta", 0.0))
-    frozen_key = (frozen._RM3_FEEDBACK_DOCS, frozen._RM3_LAMBDA_ORIG, 0, 1.0, 0.0)
+                c.get("adapt_target", 0), c.get("stab_demote", 1.0), c.get("anchor_eta", 0.0),
+                c.get("exp_cap_rho", 0.0), c.get("bm25_reg_beta", 0.0), c.get("cov_gamma", 0.0))
+    frozen_key = (frozen._RM3_FEEDBACK_DOCS, frozen._RM3_LAMBDA_ORIG, 0, 1.0, 0.0, 0.0, 0.0, 0.0)
     fusion_configs = {frozen_key: "frozen"}
     for c in candidates:
         fusion_configs.setdefault(_key(c), c["label"])
@@ -125,13 +127,14 @@ def run_dataset(name: str, candidates: list[dict]) -> dict:
         runs["bm25"][qid] = cpp.bm25_score(text, DEPTH, frozen._BM25_K1, frozen._BM25_B)
         prf2_by_key, rm3_by_key = {}, {}
         for key in fusion_configs:
-            F, lam, adapt, stab, anch = key
+            F, lam, adapt, stab, anch, cap_rho, reg_beta, cov_g = key
             p, r = cpp.prf2_rm3_fusion_score(
                 text, DEPTH, frozen._BM25_K1, frozen._BM25_B,
                 frozen._PRF2_FEEDBACK_DOCS, frozen._PRF2_EXPANSION_TERMS, frozen._PRF2_EXPANSION_WEIGHT,
                 frozen._PRF2_SUPPORT_FRAC, True, frozen._PRF2_RANK_C, True, 0,
                 F, frozen._RM3_FEEDBACK_TERMS, lam, frozen._RM3_MU, 1.0, False, 60.0,
                 frozen._RM3_IDF_WEIGHT, frozen._RM3_MIN_SUPPORT, frozen._PRF2_RESCORE_POOL, adapt, stab, anch,
+                cap_rho, reg_beta, cov_g,
             )
             prf2_by_key[key], rm3_by_key[key] = p, r
             rm3_runs.setdefault(key, {})[qid] = r[:10]
@@ -202,6 +205,32 @@ def build_candidates(experiment: str) -> list[dict]:
         for e in (1.0, 2.0):
             cands.append({"label": f"adapt_anch{e}_bm25.1", "adapt_target": 15, "anchor_eta": e, "w_bm25": 0.1})
         cands.append({"label": "adapt_anch2_stab0.5", "adapt_target": 15, "anchor_eta": 2.0, "stab_demote": 0.5})
+    elif experiment == "p1_cap":
+        # FINAL_PRF2_ROBUSTNESS_PASS P1: per-document expansion-contribution
+        # cap on the PRF2 arm, always on top of the SHIPPED adaptive RM3.
+        cands.append({"label": "adapt_only", "adapt_target": 15})
+        for rho in (0.5, 1.0, 2.0, 4.0):
+            cands.append({"label": f"p1_rho{rho}", "adapt_target": 15, "exp_cap_rho": rho})
+    elif experiment == "p2_bm25reg":
+        # P2: BM25-rank prior on the PRF2 arm only, before RM3 fusion.
+        cands.append({"label": "adapt_only", "adapt_target": 15})
+        for beta in (0.05, 0.10, 0.20):
+            cands.append({"label": f"p2_beta{beta}", "adapt_target": 15, "bm25_reg_beta": beta})
+    elif experiment == "p3_coverage":
+        # P3: result-side original-query coverage modulation of S_exp.
+        cands.append({"label": "adapt_only", "adapt_target": 15})
+        for g in (0.15, 0.25, 0.35, 0.5):
+            cands.append({"label": f"p3_gamma{g}", "adapt_target": 15, "cov_gamma": g})
+    elif experiment == "p_stack":
+        # P5: at most two mechanisms, only tested after P1/P2/P3 alone.
+        cands.append({"label": "adapt_only", "adapt_target": 15})
+        for rho in (1.0, 2.0):
+            for beta in (0.05, 0.10):
+                cands.append({"label": f"p1_{rho}_p2_{beta}", "adapt_target": 15,
+                              "exp_cap_rho": rho, "bm25_reg_beta": beta})
+            for g in (0.25, 0.5):
+                cands.append({"label": f"p1_{rho}_p3_{g}", "adapt_target": 15,
+                              "exp_cap_rho": rho, "cov_gamma": g})
     else:
         raise SystemExit(f"unknown experiment {experiment!r}")
     return cands

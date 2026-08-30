@@ -324,6 +324,24 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
 // between the two arms -- are each done once rather than twice. `p_*`
 // parameters feed the heuristic arm, `r_*` the relevance-model arm;
 // rescore_pool must be > 0 and is shared by both arms.
+//
+// The last three parameters are the FINAL_PRF2_ROBUSTNESS_PASS result-side
+// PRF2 regularizers (all default to exact frozen reproduction):
+//   p_exp_cap_rho > 0  (P1): decompose each pooled doc's PRF2 score into
+//     S_orig (original-query terms) + S_exp (expansion terms) and cap the
+//     expansion part -- S' = S_orig + min(S_exp, rho*(S_orig + eps_q)),
+//     eps_q = 0.01 * (first-pass BM25 top-1 score). Stops a document from
+//     being promoted mainly by expansion-term matches when it has weak
+//     original-query evidence. rho <= 0 disables (== infinity).
+//   p_bm25_reg_beta > 0  (P2): before fusing with the RM3 arm, regularize
+//     the PRF2 rank list with a small BM25-rank prior --
+//     R*(d) = 1/(60 + r_PRF2(d)) + beta/(60 + r_BM25(d)) -- and re-rank by
+//     R*. Only the one unstable arm gets the BM25 prior. beta <= 0 disables.
+//   p_cov_gamma > 0  (P3, SHIPPED as retrieve.py _PRF2_COV_GAMMA = 0.25):
+//     scale each pooled doc's S_exp by eps_c + (1-eps_c)*C(d,q)^gamma,
+//     eps_c = 0.5, where C(d,q) is the IDF-weighted fraction of the
+//     original query's IDF mass that d covers. gamma <= 0 disables
+//     (C^0 == 1 => multiplier 1). See FINAL_PRF2_ROBUSTNESS_LOG.md.
 std::pair<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>>
 prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int k, double k1, double b,
                       int p_feedback_docs, int p_expansion_terms, double p_expansion_weight, double p_support_frac,
@@ -331,7 +349,8 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
                       int rescore_pool, int r_adapt_target = 0, double p_stab_demote = 1.0,
-                      double p_anchor_eta = 0.0);
+                      double p_anchor_eta = 0.0, double p_exp_cap_rho = 0.0, double p_bm25_reg_beta = 0.0,
+                      double p_cov_gamma = 0.0);
 
 // Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
 // reranker over a BM25 top-`pool` candidate set (absent query terms

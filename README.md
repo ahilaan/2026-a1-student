@@ -44,23 +44,29 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   The fusion weight and every parameter were selected inside training
   folds; it is the one quality idea that holds up under repeated nested
   topic CV (mean ΔnDCG@10 +0.0187, positive on 84% of held-out folds).
-  The RM3 arm additionally **shrinks its expansion mass back toward the
-  original query when pseudo-feedback yields far fewer expansion
-  candidates than requested** — a query-local, dataset-agnostic
-  robustification (`_RM3_ADAPT_TARGET`) that is byte-identical on
-  TREC-COVID and 6 other collections yet turns a −0.10 nDCG@10 collapse
-  on a 523k-document terse-query stress set into −0.003 vs BM25 (see
-  `GENERALIZATION_AUDIT_LOG.md`, `ROBUST_PRF_GENERALIZATION_LOG.md`).
+  Two cross-dataset robustifications sit on top, each a single global
+  parameter with no dataset branching (see `GENERALIZATION_AUDIT_LOG.md`,
+  `ROBUST_PRF_GENERALIZATION_LOG.md`, `FINAL_PRF2_ROBUSTNESS_LOG.md`): the
+  **RM3 arm shrinks its expansion mass back toward the original query when
+  pseudo-feedback yields far fewer expansion candidates than requested**
+  (`_RM3_ADAPT_TARGET`) — byte-identical on TREC-COVID and 6 other
+  collections, yet turns a −0.10 nDCG@10 collapse on a 523k-document
+  terse-query stress set into −0.003 vs BM25; and the **PRF2 arm damps a
+  candidate's expansion-term score by how little of the original query
+  that document actually covers** (`_PRF2_COV_GAMMA`, result-side
+  IDF-weighted coverage `0.5 + 0.5·C^0.25`) — which lifts the two worst
+  transfer domains (SciFact +0.0055, FiQA +0.0044 nDCG@10 vs the prior
+  fusion, one global setting) for a −0.0028 TREC-COVID cost (MAP +0.00002).
   Rejected alternatives (query-term coverage, BM25+/BM25L, BM25/VSM
   fusion, positional proximity/SDM, QLD, DPH, textbook RM3/Bo1 alone,
   near-duplicate suppression, compound analyzer, coordinate-ascent LTR)
   each fail this bar — see `scripts/tune_*.py`, `scripts/codex_fusion*.py`,
   `scripts/error_analysis.py`.
 
-On the released dev set (`data/full/`): **nDCG@10 = 0.7501, MAP@10 =
-0.0195, P@10 = 0.822, MRR = 0.9367**, index size ≈ 16.9 MB (16,887,659
+On the released dev set (`data/full/`): **nDCG@10 = 0.7473, MAP@10 =
+0.0195, P@10 = 0.820, MRR = 0.9367**, index size ≈ 16.9 MB (16,887,776
 bytes), index build ≈ 5 s (peak RSS ≈ 425 MB), `load_index` ≈ 0.6 s,
-query latency mean ≈ 2.2 ms / p95 ≈ 2.9 ms (30× warm benchmark). The two
+query latency mean ≈ 2.4 ms / p95 ≈ 3.1 ms (30× warm benchmark). The two
 fusion arms run as one shared C++ pass (`prf2_rm3_fusion_score`) — one
 first-pass BM25, one feedback scan, one re-score-pool traversal — whose
 two rankings are byte-identical to running the arms separately; the index
@@ -79,9 +85,11 @@ shipped or rejected, with `runs/phase2/*.json` and `runs/codex_audit/*.json`
 records) against `PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md` and
 `CODEX_PHASE2_AUDIT_AND_ENDGAME.md`. Summary:
 
-- **Shipped:** PRF2 ⊕ RM3 reciprocal-rank fusion (nDCG@10 0.7314 →
-  **0.7501**, held-out-CV validated — enabled by an RM3 relevance-model
-  bug fix the audit found); the v5 block-compressed index format (32.2 →
+- **Shipped:** PRF2 ⊕ RM3 reciprocal-rank fusion (nDCG@10 0.7314 → 0.7501,
+  held-out-CV validated — enabled by an RM3 relevance-model bug fix the
+  audit found; **0.7473** after the two cross-dataset robustifications
+  above trade a −0.0028 dev-set cost for materially better SciFact/FiQA/
+  Quora transfer); the v5 block-compressed index format (32.2 →
   **16.9 MB**, −48%, ranking-invariant); a precomputed per-doc BM25 length
   term; a pooled feedback re-score keeping query latency at baseline.
 - **Shipped (post-audit efficiency endgame, all ranking-/byte-invariant):**

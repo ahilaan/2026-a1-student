@@ -77,18 +77,47 @@ _PRF2_SUPPORT_FRAC = 0.20
 _PRF2_RANK_C = 10.0
 _PRF2_RESCORE_POOL = 500  # same pooled final re-score as the RM3 arm
 
-# PRF2 arm robustification: NOT SHIPPED. The SciFact / FiQA negative
-# transfer (fusion −0.023 nDCG@10 vs BM25 each) is PRF2 topic drift, but
-# no low-capacity PRF2-internal mechanism fixes it through the RRF fusion
-# without violating the TREC-COVID guardrail — depth-stability demotion
-# (_PRF2_STAB_DEMOTE) helps SciFact/FiQA fusion +0.0016 but costs TREC
-# −0.0044; hard-negative contrast fixes SciFact/FiQA (+0.015/+0.017) but
-# destroys TREC (−0.021); IDF-anchored feedback docs (_PRF2_ANCHOR_ETA)
+# PRF2 arm robustification (round 1): NOT SHIPPED. depth-stability
+# demotion (_PRF2_STAB_DEMOTE) helps SciFact/FiQA fusion +0.0016 but costs
+# TREC −0.0044; hard-negative contrast fixes SciFact/FiQA (+0.015/+0.017)
+# but destroys TREC (−0.021); IDF-anchored feedback docs (_PRF2_ANCHOR_ETA)
 # help TREC/Touché but not SciFact. The knobs stay in custom_scorer.cpp
 # (opt-in, default off = byte-identical) for the report ablation. See
 # ROBUST_PRF_GENERALIZATION_LOG.md §M.
 _PRF2_STAB_DEMOTE = 1.0
 _PRF2_ANCHOR_ETA = 0.0
+
+# PRF2 arm robustification (round 2, FINAL_PRF2_ROBUSTNESS_LOG.md). The
+# residual SciFact/FiQA negative transfer is result-level expansion drift:
+# a candidate doc gets over-promoted by expansion-term matches even when it
+# has weak original-query evidence. P1 (per-doc expansion cap,
+# _PRF2_EXP_CAP_RHO) and P2 (BM25-rank prior on the PRF2 arm,
+# _PRF2_BM25_REG_BETA) both hit the same wall as round 1 — the setting that
+# helps SciFact/FiQA breaks the TREC guardrail; the TREC-safe setting is
+# inert (both stay opt-in, default off, for the report ablation).
+#
+# P3 — result-side original-query coverage modulation — SHIPPED. In the
+# shared re-score pass each candidate doc's PRF2 score is split into an
+# original-query part S_orig and an expansion part S_exp, and S_exp is
+# scaled by (0.5 + 0.5 · C(d,q) ** _PRF2_COV_GAMMA), where
+# C(d,q) = sum_{t in q ∩ d} IDF(t) / sum_{t in q} IDF(t) is the IDF-weighted
+# fraction of the original query that d covers. A document still gets full
+# expansion benefit when it already matches the query well (C≈1) and a
+# damped benefit when it is being carried almost entirely by expansion
+# terms (C small) — the floor 0.5 keeps genuine vocabulary-mismatch recall.
+# gamma is the one swept parameter; 0 disables (C**0 == 1). One global
+# value, no dataset branching, zero persisted bytes, no measurable latency.
+#
+# Cross-dataset (one global set, vs the M-adaptive-RM3 fusion): SciFact
+# −0.0229 → −0.0174 (+0.0055), FiQA −0.0231 → −0.0187 (+0.0044), NFCorpus
+# −0.0005 → +0.0013, Touché/Quora/SCIDOCS all ≥ 0; TREC-COVID dev nDCG@10
+# 0.75013 → 0.74732 (−0.0028, inside the 0.003 guardrail; MAP@10 +0.00002).
+# mean domain gain vs BM25 +0.0093 → +0.0107, worst −0.0231 → −0.0187,
+# catastrophic queries (Δ≤−0.20, 8 collections) 251 → 236. See
+# FINAL_PRF2_ROBUSTNESS_LOG.md §D/§J.
+_PRF2_EXP_CAP_RHO = 0.0
+_PRF2_BM25_REG_BETA = 0.0
+_PRF2_COV_GAMMA = 0.25
 
 # --- Arm 2: an RM3-style weighted relevance model (rm3_score) with the
 # Codex background-smoothing fix. The heuristic arm above and this
@@ -208,10 +237,11 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     depth = max(k, _FUSION_DEPTH)
     # One combined pass: the analyze, first-pass BM25 feedback set, the
     # feedback-doc forward scan and the re-score-pool traversal are shared
-    # between the two arms instead of computed twice. The two rankings
-    # returned are byte-identical to the separate prf2_score()/rm3_score()
-    # calls this replaces (tests/test_retrieve_fusion.py,
-    # scripts/codex_benchmark.py --repetitions 30).
+    # between the two arms instead of computed twice. With the robustness
+    # knobs at their frozen defaults the two returned rankings are
+    # byte-identical to separate prf2_score()/rm3_score() calls
+    # (tests/test_retrieve_fusion.py); the shipped _PRF2_COV_GAMMA applies
+    # the P3 coverage modulation to the PRF2 arm only, inside this pass.
     prf_ranked, rm3_ranked = custom_scorer.prf2_rm3_fusion_score(
         query, depth, k1=_BM25_K1, b=_BM25_B,
         p_feedback_docs=_PRF2_FEEDBACK_DOCS, p_expansion_terms=_PRF2_EXPANSION_TERMS,
@@ -221,7 +251,8 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         r_lambda_orig=_RM3_LAMBDA_ORIG, r_mu=_RM3_MU, r_idf_weight=_RM3_IDF_WEIGHT,
         r_min_support=_RM3_MIN_SUPPORT, rescore_pool=_PRF2_RESCORE_POOL,
         r_adapt_target=_RM3_ADAPT_TARGET, p_stab_demote=_PRF2_STAB_DEMOTE,
-        p_anchor_eta=_PRF2_ANCHOR_ETA,
+        p_anchor_eta=_PRF2_ANCHOR_ETA, p_exp_cap_rho=_PRF2_EXP_CAP_RHO,
+        p_bm25_reg_beta=_PRF2_BM25_REG_BETA, p_cov_gamma=_PRF2_COV_GAMMA,
     )
     if not rm3_ranked:
         return prf_ranked[:k]

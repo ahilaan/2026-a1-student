@@ -32,3 +32,6 @@ submission/_core*.so
 submission/_core*.pyd
 .venv-wsl/
 .venv/
+
+# Session scratch (analysis one-offs, latency A/B scripts) -- not part of the submission
+tmp/

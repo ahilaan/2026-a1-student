@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -1487,8 +1488,13 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
-                      int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta) {
+                      int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
+                      double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma) {
     using Ranking = std::vector<std::pair<std::string, double>>;
+    // FINAL_PRF2_ROBUSTNESS_PASS result-side regularizers. P1 (cap) and P3
+    // (coverage) both need each pooled doc's PRF2 score split into an
+    // original-query part and an expansion part; P2 is a pure rank-list op.
+    const bool p_decomp = p_exp_cap_rho > 0.0 || p_cov_gamma > 0.0;
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {Ranking{}, Ranking{}};
 
@@ -1544,10 +1550,11 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     std::unordered_map<uint32_t, double> r_pwr_observed;
     std::unordered_map<uint32_t, uint32_t> r_doc_support;
     double r_background_mass = 0.0;
-    // original-query IDF weights for the PRF2 feedback-doc anchor A(d,q)
+    // original-query IDF weights: used both by the P3 result-side coverage
+    // C(d,q) and by the anchor A(d,q) feedback-doc weighting.
     std::unordered_map<uint32_t, double> p_qterm_idf;
     double p_q_idf_sum = 0.0;
-    if (p_anchor_eta > 0.0) {
+    if (p_anchor_eta > 0.0 || p_cov_gamma > 0.0) {
         for (auto& kv : orig_qtf) {
             const int64_t id = index.term_id_for(kv.first);
             if (id < 0) continue;
@@ -1695,7 +1702,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     const double k1p1 = k1 + 1.0;
     // term_id -> weight*idf for each arm; dense generation-stamped lookup
     // (the map version rebuilt per query was probed ~30K times/query here).
-    static TermWeightScratch p_widf, r_widf;
+    static TermWeightScratch p_widf, r_widf, p_qflag;
     p_widf.begin(index);
     r_widf.begin(index);
     for (const auto& kv : p_final) {
@@ -1706,13 +1713,26 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
         const int64_t id = index.term_id_for(kv.first);
         if (id >= 0) r_widf.set(static_cast<uint32_t>(id), kv.second * index.term_idf(static_cast<uint32_t>(id)));
     }
+    // P1/P3: mark each original-query term-id (value = its IDF, may be <= 0)
+    // so the re-score traversal can split S_orig from S_exp and accumulate
+    // the coverage numerator with a single dense O(1) probe -- no per-term
+    // hashing on the hot loop.
+    if (p_decomp) {
+        p_qflag.begin(index);
+        for (auto& kv : orig_qtf) {
+            const int64_t id = index.term_id_for(kv.first);
+            if (id >= 0) p_qflag.set(static_cast<uint32_t>(id), index.term_idf(static_cast<uint32_t>(id)));
+        }
+    }
     std::vector<std::pair<uint32_t, double>> p_scored, r_scored;
     p_scored.reserve(np);
     r_scored.reserve(np);
+    const double p_eps_q = p_exp_cap_rho > 0.0 ? 0.01 * initial[0].second : 0.0;  // P1 query-relative floor
     for (int i = 0; i < np; ++i) {
         const uint32_t doc = initial[i].first;
         const double kd = Kd[doc];
         double sp = 0.0, sr = 0.0;
+        double sp_orig = 0.0, sp_exp = 0.0, cov = 0.0;  // P1/P3 decomposition
         for (const auto& tt : index.forward_terms(doc)) {
             double wp = 0.0, wr = 0.0;
             const bool hp = p_widf.get(tt.first, wp);
@@ -1721,12 +1741,60 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
             const double tf = static_cast<double>(tt.second);
             const double num = tf * k1p1;
             const double den = tf + kd;
-            if (hp) sp += wp * num / den;  // == (wp * (tf*k1p1)) / (tf+Kd[doc]) as before
+            if (hp) {
+                const double contrib = wp * num / den;  // == (wp * (tf*k1p1)) / (tf+Kd[doc]) as before
+                if (!p_decomp) {
+                    sp += contrib;
+                } else {
+                    double qidf = 0.0;
+                    if (p_qflag.get(tt.first, qidf)) {  // original-query term
+                        sp_orig += contrib;
+                        if (qidf > 0.0) cov += qidf;
+                    } else {  // expansion term
+                        sp_exp += contrib;
+                    }
+                }
+            }
             if (hr) sr += wr * num / den;
+        }
+        if (p_decomp) {
+            double sexp = sp_exp;
+            if (p_cov_gamma > 0.0 && sexp != 0.0) {
+                double cdq = p_q_idf_sum > 0.0 ? cov / p_q_idf_sum : 0.0;
+                if (cdq > 1.0) cdq = 1.0;
+                sexp *= 0.5 + 0.5 * std::pow(cdq, p_cov_gamma);  // eps_c = 0.5
+            }
+            if (p_exp_cap_rho > 0.0) {
+                const double cap = p_exp_cap_rho * (sp_orig + p_eps_q);
+                if (sexp > cap) sexp = cap;
+            }
+            sp = sp_orig + sexp;
         }
         p_scored.emplace_back(doc, sp);
         r_scored.emplace_back(doc, sr);
     }
+
+    // P2: regularize ONLY the PRF2 arm with a small BM25-rank prior before
+    // it is fused with the RM3 arm. p_scored[i] was built in first-pass
+    // BM25 order, so doc i's BM25 rank is i+1; its PRF2 rank comes from
+    // sorting p_scored (same score-desc, doc-id-asc tie-break as the final
+    // top-k). New key R*(d) = 1/(60 + r_PRF2) + beta/(60 + r_BM25).
+    if (p_bm25_reg_beta > 0.0 && !p_scored.empty()) {
+        const int n = static_cast<int>(p_scored.size());
+        std::vector<int> ord(n);
+        std::iota(ord.begin(), ord.end(), 0);
+        std::sort(ord.begin(), ord.end(), [&](int a, int c) {
+            if (p_scored[a].second != p_scored[c].second) return p_scored[a].second > p_scored[c].second;
+            return p_scored[a].first < p_scored[c].first;
+        });
+        std::vector<double> rstar(n);
+        for (int r = 0; r < n; ++r) {
+            const int i = ord[r];
+            rstar[i] = 1.0 / (60.0 + (r + 1)) + p_bm25_reg_beta / (60.0 + (i + 1));
+        }
+        for (int i = 0; i < n; ++i) p_scored[i].second = rstar[i];
+    }
+
     return {top_k_from_scored(p_scored, index, k), top_k_from_scored(r_scored, index, k)};
 }
 
