@@ -44,6 +44,13 @@ pybind11 (`submission/_core`, built by `submission/setup.py`):
   The fusion weight and every parameter were selected inside training
   folds; it is the one quality idea that holds up under repeated nested
   topic CV (mean ΔnDCG@10 +0.0187, positive on 84% of held-out folds).
+  The RM3 arm additionally **shrinks its expansion mass back toward the
+  original query when pseudo-feedback yields far fewer expansion
+  candidates than requested** — a query-local, dataset-agnostic
+  robustification (`_RM3_ADAPT_TARGET`) that is byte-identical on
+  TREC-COVID and 6 other collections yet turns a −0.10 nDCG@10 collapse
+  on a 523k-document terse-query stress set into −0.003 vs BM25 (see
+  `GENERALIZATION_AUDIT_LOG.md`, `ROBUST_PRF_GENERALIZATION_LOG.md`).
   Rejected alternatives (query-term coverage, BM25+/BM25L, BM25/VSM
   fusion, positional proximity/SDM, QLD, DPH, textbook RM3/Bo1 alone,
   near-duplicate suppression, compound analyzer, coordinate-ascent LTR)
