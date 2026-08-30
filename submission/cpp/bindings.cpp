@@ -252,11 +252,14 @@ PYBIND11_MODULE(_core, m) {
                 double p_ew, double p_sf, bool p_rw, double p_rc, bool p_tid, int p_wm, int r_fd, int r_ft,
                 double r_lo, double r_mu, double r_temp, bool r_rw, double r_rc, double r_iw, double r_ms,
                 int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
-                double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma) {
-                 return prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid, p_wm,
-                                              r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms, rescore_pool,
-                                              r_adapt_target, p_stab_demote, p_anchor_eta, p_exp_cap_rho,
-                                              p_bm25_reg_beta, p_cov_gamma);
+                double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma, bool p_emit_bm25) -> py::object {
+                 auto res = prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid,
+                                                  p_wm, r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms,
+                                                  rescore_pool, r_adapt_target, p_stab_demote, p_anchor_eta,
+                                                  p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma);
+                 if (p_emit_bm25)
+                     return py::make_tuple(std::get<0>(res), std::get<1>(res), std::get<2>(res));
+                 return py::make_tuple(std::get<0>(res), std::get<1>(res));
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("p_feedback_docs") = 60,
              py::arg("p_expansion_terms") = 30, py::arg("p_expansion_weight") = 0.20, py::arg("p_support_frac") = 0.20,
@@ -266,7 +269,7 @@ PYBIND11_MODULE(_core, m) {
              py::arg("r_rank_weight") = false, py::arg("r_rank_c") = 60.0, py::arg("r_idf_weight") = 0.5,
              py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500, py::arg("r_adapt_target") = 0,
              py::arg("p_stab_demote") = 1.0, py::arg("p_anchor_eta") = 0.0, py::arg("p_exp_cap_rho") = 0.0,
-             py::arg("p_bm25_reg_beta") = 0.0, py::arg("p_cov_gamma") = 0.0)
+             py::arg("p_bm25_reg_beta") = 0.0, py::arg("p_cov_gamma") = 0.0, py::arg("p_emit_bm25") = false)
         .def("bo1_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double expansion_weight) {

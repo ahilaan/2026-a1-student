@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -342,7 +343,15 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
 //     eps_c = 0.5, where C(d,q) is the IDF-weighted fraction of the
 //     original query's IDF mass that d covers. gamma <= 0 disables
 //     (C^0 == 1 => multiplier 1). See FINAL_PRF2_ROBUSTNESS_LOG.md.
-std::pair<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>>
+//
+// Returns (prf2_ranking, rm3_ranking, bm25_ranking). The third element is
+// the depth-k prefix of the first-pass BM25 feedback ranking the two arms
+// already compute internally -- free to expose, and the BM25 arm the
+// cross-dataset `student-competition` fusion adds
+// (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md). The pybind wrapper drops it
+// unless p_emit_bm25=True so existing 2-tuple callers are unaffected.
+std::tuple<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>,
+           std::vector<std::pair<std::string, double>>>
 prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int k, double k1, double b,
                       int p_feedback_docs, int p_expansion_terms, double p_expansion_weight, double p_support_frac,
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,

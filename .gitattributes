@@ -22,6 +22,8 @@ CODEX_ROBUST04_PRF_GENERALIZATION_PLAN.md export-ignore
 ROBUST_PRF_GENERALIZATION_LOG.md export-ignore
 CLAUDE_FINAL_PRF2_ROBUSTNESS_PASS.md export-ignore
 FINAL_PRF2_ROBUSTNESS_LOG.md export-ignore
+CLAUDE_CROSS_DATASET_SCORE_MAXIMIZATION_ENDGAME.md export-ignore
+CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md export-ignore
 data/generalization export-ignore
 runs/generalization export-ignore
 scripts/generalization export-ignore

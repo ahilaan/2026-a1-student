@@ -35,3 +35,4 @@ submission/_core*.pyd
 
 # Session scratch (analysis one-offs, latency A/B scripts) -- not part of the submission
 tmp/
+runs/generalization/portfolio_cache/

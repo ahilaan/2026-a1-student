@@ -1482,7 +1482,8 @@ std::vector<std::pair<std::string, double>> rescore_query(const InvertedIndex& i
 //   * one forward traversal of the shared re-score pool
 // prf2 params are prefixed p_, rm3 params r_. rescore_pool must be > 0
 // and is shared (both arms pool the same first-pass top-`rescore_pool`).
-std::pair<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>>
+std::tuple<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>,
+           std::vector<std::pair<std::string, double>>>
 prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int k, double k1, double b,
                       int p_feedback_docs, int p_expansion_terms, double p_expansion_weight, double p_support_frac,
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
@@ -1496,7 +1497,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     // original-query part and an expansion part; P2 is a pure rank-list op.
     const bool p_decomp = p_exp_cap_rho > 0.0 || p_cov_gamma > 0.0;
     std::vector<std::string> orig_tokens = index.analyze(query);
-    if (orig_tokens.empty() || k <= 0) return {Ranking{}, Ranking{}};
+    if (orig_tokens.empty() || k <= 0) return {Ranking{}, Ranking{}, Ranking{}};
 
     std::unordered_map<std::string, uint32_t> orig_qtf;
     for (auto& t : orig_tokens) ++orig_qtf[t];
@@ -1516,7 +1517,17 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     for (auto& kv : orig_qtf) orig_as_double[kv.first] = static_cast<double>(kv.second);
     if (initial.empty()) {
         auto r = weighted_bm25_topk(index, orig_as_double, k1, b, k);
-        return {r, r};
+        return {r, r, r};
+    }
+
+    // BM25 arm (student-competition fusion): the depth-k prefix of the
+    // already-sorted first-pass feedback ranking, converted to external ids.
+    Ranking bm25_ranking;
+    {
+        const int nb = std::min<int>(k, static_cast<int>(initial.size()));
+        bm25_ranking.reserve(nb);
+        for (int i = 0; i < nb; ++i)
+            bm25_ranking.emplace_back(index.external_id(initial[i].first), initial[i].second);
     }
 
     index.ensure_forward_index();  // doc -> [(term_id, tf)], term ids / CTF
@@ -1795,7 +1806,8 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
         for (int i = 0; i < n; ++i) p_scored[i].second = rstar[i];
     }
 
-    return {top_k_from_scored(p_scored, index, k), top_k_from_scored(r_scored, index, k)};
+    return {top_k_from_scored(p_scored, index, k), top_k_from_scored(r_scored, index, k),
+            std::move(bm25_ranking)};
 }
 
 std::vector<std::pair<std::string, double>> sdm_score(const InvertedIndex& index, const std::string& query, int k,

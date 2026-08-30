@@ -122,7 +122,8 @@ def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
                           r_min_support: float = 0.15, rescore_pool: int = 500, r_adapt_target: int = 0,
                           p_stab_demote: float = 1.0, p_anchor_eta: float = 0.0,
                           p_exp_cap_rho: float = 0.0, p_bm25_reg_beta: float = 0.0, p_cov_gamma: float = 0.0,
-                          ) -> Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]:
+                          p_emit_bm25: bool = False,
+                          ):
     """Shared-work combination of prf2_score + rm3_score for the shipped
     PRF2 ⊕ RM3 fusion (submission/retrieve.py). Returns
     ``(prf2_ranking, rm3_ranking)``; with every robustness knob at its
@@ -136,13 +137,17 @@ def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
     ``p_exp_cap_rho`` / ``p_bm25_reg_beta`` / ``p_cov_gamma`` are the
     FINAL_PRF2_ROBUSTNESS_PASS result-side PRF2 regularizers (P1 per-doc
     expansion cap / P2 BM25-rank prior on the PRF2 arm / P3 result-side
-    original-query coverage); all default to exact frozen reproduction."""
+    original-query coverage); all default to exact frozen reproduction.
+    ``p_emit_bm25`` returns ``(prf2, rm3, bm25)`` instead of ``(prf2, rm3)``
+    -- the first-pass BM25 top-k, for the student-competition 3-arm fusion
+    (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md)."""
     _require_index()
     return _INDEX._cpp.prf2_rm3_fusion_score(
         query, k, k1, b, p_feedback_docs, p_expansion_terms, p_expansion_weight, p_support_frac,
         p_rank_weight, p_rank_c, p_tf_in_doc, p_weight_mode, r_feedback_docs, r_feedback_terms,
         r_lambda_orig, r_mu, r_temp, r_rank_weight, r_rank_c, r_idf_weight, r_min_support, rescore_pool,
-        r_adapt_target, p_stab_demote, p_anchor_eta, p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma)
+        r_adapt_target, p_stab_demote, p_anchor_eta, p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma,
+        p_emit_bm25)
 
 
 def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 10,
