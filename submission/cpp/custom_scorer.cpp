@@ -864,7 +864,8 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
                                                         double k1, double b, int feedback_docs, int feedback_terms,
                                                         double lambda_orig, double mu, double temp,
                                                         bool rank_weight, double rank_c,
-                                                        double idf_weight, double min_support, int rescore_pool) {
+                                                        double idf_weight, double min_support, int rescore_pool,
+                                                        int adapt_target) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
 
@@ -974,14 +975,30 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
     for (auto& c : cands) rsum += c.second;
     if (rsum <= 0.0) rsum = 1.0;
 
+    // ---- adaptive original-query preservation (generalization endgame) ----
+    // When the feedback set yields far fewer than `adapt_target` surviving
+    // expansion candidates, its evidence is thin (this is the terse /
+    // sparse-relevance failure mode -- e.g. Quora, where the support gate
+    // leaves 1-2 candidates while every richer workload keeps all 15). The
+    // rescale below otherwise puts a fixed |Q|*(1-lambda)/lambda units of
+    // expansion mass on those 1-2 terms regardless of how few there are.
+    // Shrinking (1-lambda) toward 0 as M/adapt_target -> 0 makes RM3 fall
+    // back to the (rescaled) original query. adapt_target=0 disables it,
+    // and M >= adapt_target is byte-identical to the frozen model.
+    double lambda_eff = lambda_orig;
+    if (adapt_target > 0) {
+        const double shrink = std::min(1.0, static_cast<double>(M) / static_cast<double>(adapt_target));
+        lambda_eff = 1.0 - (1.0 - lambda_orig) * shrink;
+    }
+
     // ---- RM3 interpolation ----
     for (auto& kv : orig_qtf) {
         const double porig = static_cast<double>(kv.second) / total_q;
-        final_weights[kv.first] = lambda_orig * porig;
+        final_weights[kv.first] = lambda_eff * porig;
     }
     for (auto& c : cands) {
         const double prm = c.second / rsum;
-        final_weights[index.term_for_id(c.first)] += (1.0 - lambda_orig) * prm;
+        final_weights[index.term_for_id(c.first)] += (1.0 - lambda_eff) * prm;
     }
     // Scale so the original-query weight mass == |Q| (BM25 score magnitude
     // stays comparable across queries; ranking within a query is
@@ -1003,9 +1020,11 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
 
 Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b, int feedback_docs,
                         int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight,
-                        double rank_c, double idf_weight, double min_support, int rescore_pool) {
+                        double rank_c, double idf_weight, double min_support, int rescore_pool, int adapt_target) {
     Rm3Diag out;
     out.lambda_orig = lambda_orig;
+    out.lambda_eff = lambda_orig;
+    out.expansion_shrink = 1.0;
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty()) return out;
 
@@ -1116,9 +1135,16 @@ Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, do
     for (auto& c : cands) rsum += c.sel;
     if (rsum <= 0.0) rsum = 1.0;
 
+    double lambda_eff = lambda_orig;
+    if (adapt_target > 0) {
+        out.expansion_shrink = std::min(1.0, static_cast<double>(M) / static_cast<double>(adapt_target));
+        lambda_eff = 1.0 - (1.0 - lambda_orig) * out.expansion_shrink;
+    }
+    out.lambda_eff = lambda_eff;
+
     std::unordered_map<std::string, double> final_weights;
-    for (auto& kv : orig_qtf) final_weights[kv.first] = lambda_orig * (static_cast<double>(kv.second) / total_q);
-    for (auto& c : cands) final_weights[index.term_for_id(c.tid)] += (1.0 - lambda_orig) * (c.sel / rsum);
+    for (auto& kv : orig_qtf) final_weights[kv.first] = lambda_eff * (static_cast<double>(kv.second) / total_q);
+    for (auto& c : cands) final_weights[index.term_for_id(c.tid)] += (1.0 - lambda_eff) * (c.sel / rsum);
     double omass = 0.0;
     for (auto& kv : orig_qtf) omass += final_weights[kv.first];
     const double scale = omass > 1e-12 ? total_q / omass : 1.0;
@@ -1245,7 +1271,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
-                      int rescore_pool) {
+                      int rescore_pool, int r_adapt_target) {
     using Ranking = std::vector<std::pair<std::string, double>>;
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {Ranking{}, Ranking{}};
@@ -1386,13 +1412,23 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
         double rsum = 0.0;
         for (auto& c : cands) rsum += c.second;
         if (rsum <= 0.0) rsum = 1.0;
+        // Adaptive original-query preservation: shrink (1-lambda) toward 0
+        // when the feedback set produced far fewer than r_adapt_target
+        // surviving expansion candidates (see rm3_score). r_adapt_target=0
+        // disables it; M >= r_adapt_target is byte-identical to the frozen
+        // model. See ROBUST_PRF_GENERALIZATION_LOG.md.
+        double r_lambda_eff = r_lambda_orig;
+        if (r_adapt_target > 0) {
+            const double shrink = std::min(1.0, static_cast<double>(M) / static_cast<double>(r_adapt_target));
+            r_lambda_eff = 1.0 - (1.0 - r_lambda_orig) * shrink;
+        }
         for (auto& kv : orig_qtf) {
             const double porig = static_cast<double>(kv.second) / total_q;
-            r_final[kv.first] = r_lambda_orig * porig;
+            r_final[kv.first] = r_lambda_eff * porig;
         }
         for (auto& c : cands) {
             const double prm = c.second / rsum;
-            r_final[index.term_for_id(c.first)] += (1.0 - r_lambda_orig) * prm;
+            r_final[index.term_for_id(c.first)] += (1.0 - r_lambda_eff) * prm;
         }
         double omass = 0.0;
         for (auto& kv : orig_qtf) omass += r_final[kv.first];

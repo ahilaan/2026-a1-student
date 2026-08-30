@@ -1,6 +1,6 @@
 # Cross-Dataset Generalization Audit
 
-Status: **8 collections evaluated frozen (6-dataset audit + Quora 523k + Touché v2 383k). Quora decisively reproduces a corrected-RM3 collapse; Touché does not. RM3 robustification in progress (see `ROBUST_PRF_GENERALIZATION_LOG.md`).** CQADupStack Android still deferred (5.34 GB upstream archive). Robust04 abandoned (licensed disks 4/5 unobtainable).  
+Status: **8 collections evaluated frozen (6-dataset audit + Quora 523k + Touché v2 383k). Quora decisively reproduces a corrected-RM3 collapse (−0.29 nDCG@10); diagnosed and FIXED — see §K and `ROBUST_PRF_GENERALIZATION_LOG.md`. The shipped fusion is byte-identical on TREC-COVID + the 6 other datasets and recovers Quora to −0.003 vs BM25.** CQADupStack Android still deferred (5.34 GB upstream archive). Robust04 abandoned (licensed disks 4/5 unobtainable).  
 Frozen reference: git `f544589`, tags `generalization-baseline-0.7501` / `robust-prf-baseline-0.7501`  
 Production ranker: BM25 (`k1=2.4`, `b=0.6`) -> shared PRF2/RM3 -> two-arm RRF (`PRF2=1.0`, `RM3=0.4`, `c=60`, depth 100)
 
@@ -213,6 +213,26 @@ Per-query fusion: helped 33, hurt 15, unchanged 1; Δ≤−0.20 on 3 queries; wo
 | **Quora** | **1.6** | **0.77919** | 0.77559 | **0.48631** | 0.67968 | **−0.09951** | **−0.29288** |
 
 Fusion vs BM25: mean +0.00224, median −0.00261, **worst −0.09951**, 3 positive / 5 negative. RM3 vs BM25: mean −0.03533, worst −0.29288. RM3 helps materially only where feedback has a genuine multi-document relevant signal (TREC-COVID, Touché); everywhere else it is neutral-to-catastrophic.
+
+## K. Shipped fix — M-adaptive RM3 original-query preservation
+
+Full diagnosis, grids, and acceptance protocol in `ROBUST_PRF_GENERALIZATION_LOG.md` §C–§L.
+
+The Quora RM3 collapse is a **term-weighting pathology** (new `Index.rm3_diagnostics()`): the `min_support` gate + short feedback docs leave `M = 1–2` surviving expansion candidates (every other collection keeps all 15 on 100 % of queries), and RM3's `λ`-interpolation + `|Q|` rescale then allocate a fixed `|Q|·(1−λ)/λ` units of expansion mass to those 1–2 generic terms — each ending with 2–11× the weight of a whole query term.
+
+Fix (`submission/cpp/custom_scorer.cpp`, `retrieve.py::_RM3_ADAPT_TARGET = 15`): `λ_eff = 1 − (1−λ_base)·min(1, M / feedback_terms)`. `M ≥ feedback_terms` ⇒ the frozen model exactly.
+
+| | current | **shipped (adaptive)** |
+|---|---:|---:|
+| TREC-COVID nDCG@10 / MAP@10 | 0.75013 / 0.019473 | **0.75013 / 0.019473** (byte-identical `.trec`) |
+| Touché / SciFact / FiQA / NFCorpus / ArguAna / SCIDOCS | — | **byte-identical, 0 queries changed** |
+| Quora nDCG@10 vs BM25 | −0.09951 | **−0.00346** |
+| mean domain gain vs BM25 | −0.0027 | **+0.0093** |
+| worst domain gain | −0.0995 | **−0.0231** (FiQA, unchanged) |
+| catastrophic queries (Δ≤−0.20, all 8) | 2209 | **251** |
+| index bytes / query latency / build | 16,887,659 / ~2.4 ms / ~5 s | **unchanged** |
+
+The residual SciFact/FiQA negatives are **PRF2** drift (PRF2 alone is the worse arm there), a separate mechanism left untouched per plan §9.
 
 ## Artifacts
 

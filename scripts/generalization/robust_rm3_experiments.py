@@ -110,10 +110,11 @@ def run_dataset(name: str, candidates: list[dict]) -> dict:
     cand_runs: dict[str, dict] = {c["label"]: {} for c in candidates}
 
     # every distinct RM3 config referenced by a candidate + the frozen RM3
-    rm3_configs = {("frozen",): dict(lam=frozen._RM3_LAMBDA_ORIG, F=frozen._RM3_FEEDBACK_DOCS)}
+    rm3_configs = {("frozen",): dict(lam=frozen._RM3_LAMBDA_ORIG, F=frozen._RM3_FEEDBACK_DOCS, adapt=0)}
     for c in candidates:
         rm3_configs[c["rm3_key"]] = dict(lam=c.get("lambda_orig", frozen._RM3_LAMBDA_ORIG),
-                                         F=c.get("feedback_docs", frozen._RM3_FEEDBACK_DOCS))
+                                         F=c.get("feedback_docs", frozen._RM3_FEEDBACK_DOCS),
+                                         adapt=c.get("adapt_target", 0))
 
     t0 = time.perf_counter()
     for qid, text in queries:
@@ -126,7 +127,7 @@ def run_dataset(name: str, candidates: list[dict]) -> dict:
                 frozen._PRF2_FEEDBACK_DOCS, frozen._PRF2_EXPANSION_TERMS, frozen._PRF2_EXPANSION_WEIGHT,
                 frozen._PRF2_SUPPORT_FRAC, True, frozen._PRF2_RANK_C, True, 0,
                 cfg["F"], frozen._RM3_FEEDBACK_TERMS, cfg["lam"], frozen._RM3_MU, 1.0, False, 60.0,
-                frozen._RM3_IDF_WEIGHT, frozen._RM3_MIN_SUPPORT, frozen._PRF2_RESCORE_POOL,
+                frozen._RM3_IDF_WEIGHT, frozen._RM3_MIN_SUPPORT, frozen._PRF2_RESCORE_POOL, cfg["adapt"],
             )
             if prf2 is None:
                 prf2 = p
@@ -180,6 +181,14 @@ def build_candidates(experiment: str) -> list[dict]:
     elif experiment == "depth_grid":
         for F in (5, 10, 20, 40, 60):
             cands.append({"label": f"rm3_F_{F}", "rm3_key": ("F", F), "feedback_docs": F})
+    elif experiment == "adapt_lambda":
+        # M-adaptive original-query preservation: lambda_eff = 1 - (1-lambda_base)*min(1, M/T)
+        for T in (8, 10, 12, 15, 20):
+            cands.append({"label": f"adapt_T{T}", "rm3_key": ("adapt", T), "adapt_target": T})
+        # combined with a small BM25 safety arm on top of the T=15 adaptive RM3
+        for wb in (0.05, 0.1):
+            cands.append({"label": f"adapt_T15_bm25_{wb}", "rm3_key": ("adapt", 15),
+                          "adapt_target": 15, "w_bm25": wb})
     else:
         raise SystemExit(f"unknown experiment {experiment!r}")
     return cands

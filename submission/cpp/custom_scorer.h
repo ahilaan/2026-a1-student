@@ -27,6 +27,8 @@ struct Rm3Diag {
     double background_mass = 0.0;           // sum_d P(d|q) * mu/(dl+mu)
     double collection_tokens = 0.0;
     double lambda_orig = 0.0;
+    double lambda_eff = 0.0;                // lambda after the M-adaptive shrink (== lambda_orig if adapt_target=0)
+    double expansion_shrink = 1.0;          // min(1, M/adapt_target)
     int feedback_docs_used = 0;
     int expansion_terms_scanned = 0;        // distinct terms seen in the feedback set
     int candidate_pool_size = 0;            // candidates passing every filter (before top-M cut)
@@ -199,12 +201,17 @@ std::vector<std::pair<std::string, double>> prf_score(const InvertedIndex& index
 //   first-pass BM25 top-`rescore_pool` documents (via the forward index)
 //   instead of every expansion term's whole postings list -- exact BM25
 //   for pooled docs, ~4x faster, used by the shipped PRF ⊕ RM3 fusion.
+// adapt_target > 0 (generalization endgame): when the feedback set yields
+// fewer than adapt_target surviving expansion candidates, shrink the
+// expansion mass (1-lambda) toward 0 as M/adapt_target -> 0, so RM3 falls
+// back to the original query on thin/terse feedback. adapt_target=0 keeps
+// the frozen model; M >= adapt_target is byte-identical to it.
 std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index, const std::string& query, int k,
                                                         double k1, double b, int feedback_docs, int feedback_terms,
                                                         double lambda_orig, double mu, double temp,
                                                         bool rank_weight, double rank_c,
                                                         double idf_weight = 0.0, double min_support = 0.0,
-                                                        int rescore_pool = 0);
+                                                        int rescore_pool = 0, int adapt_target = 0);
 
 // Research-only: run corrected RM3 with the same math as rm3_score and
 // return its full internal state (Rm3Diag). Used by
@@ -212,7 +219,7 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
 // drifts on terse / sparse-relevance workloads. Not on any production path.
 Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b, int feedback_docs,
                         int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight,
-                        double rank_c, double idf_weight, double min_support, int rescore_pool);
+                        double rank_c, double idf_weight, double min_support, int rescore_pool, int adapt_target);
 
 // prf2_score — the shipped heuristic prf_score with the weighted-evidence
 // knobs from PLAN P1 §6 opened up (prf_score itself stays frozen as the
@@ -252,7 +259,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool p_rank_weight, double p_rank_c, bool p_tf_in_doc, int p_weight_mode,
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
-                      int rescore_pool);
+                      int rescore_pool, int r_adapt_target = 0);
 
 // Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
 // reranker over a BM25 top-`pool` candidate set (absent query terms

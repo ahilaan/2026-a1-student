@@ -95,6 +95,21 @@ _RM3_MIN_SUPPORT = 0.15
 # top-N for both arms, so the two RESCORE_POOL constants must agree.
 _RM3_RESCORE_POOL = _PRF2_RESCORE_POOL
 
+# Cross-dataset robustification (GENERALIZATION_AUDIT_LOG.md §H,
+# ROBUST_PRF_GENERALIZATION_LOG.md §C/D/F). On terse / sparse-relevance
+# workloads (reproduced decisively on Quora: 523k docs, corrected RM3
+# -0.293 nDCG@10 vs BM25) the min_support gate leaves RM3 with only 1-2
+# surviving expansion candidates, and the interpolation's |Q|-rescale then
+# hands those 1-2 generic terms the full weight of the original query.
+# When fewer than _RM3_ADAPT_TARGET candidates survive, RM3 shrinks the
+# expansion mass (1-lambda) toward 0 in proportion to M/target, falling
+# back to the original query. Every one of the 8 audited collections
+# except Quora keeps all 15 candidates on 100% of queries, so this is
+# BYTE-IDENTICAL there (TREC-COVID/Touché/SciFact/FiQA/NFCorpus/ArguAna/
+# SCIDOCS: 0 queries changed) while Quora recovers to -0.003 vs BM25.
+# target == _RM3_FEEDBACK_TERMS, so "full expansion" is the frozen model.
+_RM3_ADAPT_TARGET = _RM3_FEEDBACK_TERMS
+
 # --- Reciprocal-rank fusion (Cormack et al. 2009):
 #   score(d) = 1/(c + rank_prf2(d)) + w / (c + rank_rm3(d)).
 # c is the standard stabiliser (60); w=0.4 on the RM3 arm was CV-selected
@@ -192,6 +207,7 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         r_feedback_docs=_RM3_FEEDBACK_DOCS, r_feedback_terms=_RM3_FEEDBACK_TERMS,
         r_lambda_orig=_RM3_LAMBDA_ORIG, r_mu=_RM3_MU, r_idf_weight=_RM3_IDF_WEIGHT,
         r_min_support=_RM3_MIN_SUPPORT, rescore_pool=_PRF2_RESCORE_POOL,
+        r_adapt_target=_RM3_ADAPT_TARGET,
     )
     if not rm3_ranked:
         return prf_ranked[:k]

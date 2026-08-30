@@ -37,6 +37,8 @@ PYBIND11_MODULE(_core, m) {
         .def_readonly("background_mass", &Rm3Diag::background_mass)
         .def_readonly("collection_tokens", &Rm3Diag::collection_tokens)
         .def_readonly("lambda_orig", &Rm3Diag::lambda_orig)
+        .def_readonly("lambda_eff", &Rm3Diag::lambda_eff)
+        .def_readonly("expansion_shrink", &Rm3Diag::expansion_shrink)
         .def_readonly("feedback_docs_used", &Rm3Diag::feedback_docs_used)
         .def_readonly("expansion_terms_scanned", &Rm3Diag::expansion_terms_scanned)
         .def_readonly("candidate_pool_size", &Rm3Diag::candidate_pool_size)
@@ -151,25 +153,27 @@ PYBIND11_MODULE(_core, m) {
         .def("rm3_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,
-                double idf_weight, double min_support, int rescore_pool) {
+                double idf_weight, double min_support, int rescore_pool, int adapt_target) {
                  return rm3_score(idx, query, k, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
-                                  rank_weight, rank_c, idf_weight, min_support, rescore_pool);
+                                  rank_weight, rank_c, idf_weight, min_support, rescore_pool, adapt_target);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 1.2, py::arg("b") = 0.75, py::arg("feedback_docs") = 20,
              py::arg("feedback_terms") = 50, py::arg("lambda_orig") = 0.6, py::arg("mu") = 1000.0,
              py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
-             py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0, py::arg("rescore_pool") = 0)
+             py::arg("idf_weight") = 0.0, py::arg("min_support") = 0.0, py::arg("rescore_pool") = 0,
+             py::arg("adapt_target") = 0)
         .def("rm3_diagnostics",
              [](const InvertedIndex& idx, const std::string& query, double k1, double b, int feedback_docs,
                 int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,
-                double idf_weight, double min_support, int rescore_pool) {
+                double idf_weight, double min_support, int rescore_pool, int adapt_target) {
                  return rm3_diagnostics(idx, query, k1, b, feedback_docs, feedback_terms, lambda_orig, mu, temp,
-                                        rank_weight, rank_c, idf_weight, min_support, rescore_pool);
+                                        rank_weight, rank_c, idf_weight, min_support, rescore_pool, adapt_target);
              },
              py::arg("query"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("feedback_docs") = 50,
              py::arg("feedback_terms") = 15, py::arg("lambda_orig") = 0.5, py::arg("mu") = 1000.0,
              py::arg("temp") = 1.0, py::arg("rank_weight") = false, py::arg("rank_c") = 60.0,
              py::arg("idf_weight") = 0.5, py::arg("min_support") = 0.15, py::arg("rescore_pool") = 500,
+             py::arg("adapt_target") = 0,
              "Research-only: full internal corrected-RM3 state for one query (Rm3Diag).")
         .def("prf2_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
@@ -186,9 +190,10 @@ PYBIND11_MODULE(_core, m) {
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int p_fd, int p_et,
                 double p_ew, double p_sf, bool p_rw, double p_rc, bool p_tid, int p_wm, int r_fd, int r_ft,
                 double r_lo, double r_mu, double r_temp, bool r_rw, double r_rc, double r_iw, double r_ms,
-                int rescore_pool) {
+                int rescore_pool, int r_adapt_target) {
                  return prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid, p_wm,
-                                              r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms, rescore_pool);
+                                              r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms, rescore_pool,
+                                              r_adapt_target);
              },
              py::arg("query"), py::arg("k"), py::arg("k1") = 2.4, py::arg("b") = 0.6, py::arg("p_feedback_docs") = 60,
              py::arg("p_expansion_terms") = 30, py::arg("p_expansion_weight") = 0.20, py::arg("p_support_frac") = 0.20,
@@ -196,7 +201,7 @@ PYBIND11_MODULE(_core, m) {
              py::arg("p_weight_mode") = 0, py::arg("r_feedback_docs") = 50, py::arg("r_feedback_terms") = 15,
              py::arg("r_lambda_orig") = 0.5, py::arg("r_mu") = 1000.0, py::arg("r_temp") = 1.0,
              py::arg("r_rank_weight") = false, py::arg("r_rank_c") = 60.0, py::arg("r_idf_weight") = 0.5,
-             py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500)
+             py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500, py::arg("r_adapt_target") = 0)
         .def("bo1_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double expansion_weight) {

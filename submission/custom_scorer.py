@@ -119,19 +119,23 @@ def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
                           p_weight_mode: int = 0, r_feedback_docs: int = 50, r_feedback_terms: int = 15,
                           r_lambda_orig: float = 0.5, r_mu: float = 1000.0, r_temp: float = 1.0,
                           r_rank_weight: bool = False, r_rank_c: float = 60.0, r_idf_weight: float = 0.5,
-                          r_min_support: float = 0.15, rescore_pool: int = 500,
+                          r_min_support: float = 0.15, rescore_pool: int = 500, r_adapt_target: int = 0,
                           ) -> Tuple[List[Tuple[str, float]], List[Tuple[str, float]]]:
     """Shared-work combination of prf2_score + rm3_score for the shipped
     PRF2 ⊕ RM3 fusion (submission/retrieve.py). Returns
     ``(prf2_ranking, rm3_ranking)`` — each byte-identical to the separate
     call, but the analyze, first-pass BM25 feedback set, feedback-doc
     forward scan and re-score-pool traversal shared by the two arms are
-    each done once. `rescore_pool` is shared and must be > 0."""
+    each done once. `rescore_pool` is shared and must be > 0.
+    ``r_adapt_target`` > 0 shrinks RM3's expansion mass when the feedback
+    set yields fewer than that many expansion candidates (cross-dataset
+    robustification; 0 = frozen model, see submission/retrieve.py)."""
     _require_index()
     return _INDEX._cpp.prf2_rm3_fusion_score(
         query, k, k1, b, p_feedback_docs, p_expansion_terms, p_expansion_weight, p_support_frac,
         p_rank_weight, p_rank_c, p_tf_in_doc, p_weight_mode, r_feedback_docs, r_feedback_terms,
-        r_lambda_orig, r_mu, r_temp, r_rank_weight, r_rank_c, r_idf_weight, r_min_support, rescore_pool)
+        r_lambda_orig, r_mu, r_temp, r_rank_weight, r_rank_c, r_idf_weight, r_min_support, rescore_pool,
+        r_adapt_target)
 
 
 def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 10,

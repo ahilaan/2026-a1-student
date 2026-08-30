@@ -3,16 +3,19 @@
 Baseline commit: `f544589`  Baseline tags: `robust-prf-baseline-0.7501`, `generalization-baseline-0.7501`
 Production ranker (frozen, unchanged): BM25 `k1=2.4 b=0.6` → shared PRF2/RM3 → RRF(`PRF2=1.0`, `RM3=0.4`, `c=60`, depth 100) → top 10.
 
-## Status
+## Status — **RM3 robustification SHIPPED**
 
 | Step | State |
 |---|---|
-| Robust04 large-corpus lab | **ABANDONED** — licensed TREC disks 4/5 (528,155 docs) unobtainable. Access probe in `runs/generalization/robust04/access_probe.json`. |
+| Robust04 large-corpus lab | **ABANDONED** — licensed TREC disks 4/5 (528,155 docs) unobtainable. |
 | Public large-scale pivot | Quora (523k docs, 10k queries) = primary adversarial lab; Touché v2 (383k docs, 49 queries) = large-domain validation. Both run frozen. |
-| Step 1 — frozen reproduction | **DONE** (§B). |
-| Step 2 — deep RM3 collapse diagnosis | **IN PROGRESS** (§C). |
-| Steps 3–8 — RM3 robustification | not started. |
-| Production ranking | unchanged. |
+| Step 1 — frozen reproduction | **DONE** (§B) — Quora reproduces the RM3 collapse (−0.293), Touché does not. |
+| Step 2 — deep RM3 collapse diagnosis | **DONE** (§C) — a term-weighting pathology: `M`-collapse + fixed `\|Q\|·(1−λ)/λ` expansion mass. New `Index.rm3_diagnostics()`. |
+| Step 3 — `lambda_original` grid | **DONE** (§D) — flat λ generalises robustness but breaks the TREC guardrail. |
+| Step 4 — feedback-depth grid | **DONE** (§E) — GENUINE NEGATIVE. |
+| Step 8 — M-adaptive RM3 | **DONE · SHIP** (§F/§K) — `_RM3_ADAPT_TARGET=15` in `retrieve.py`. |
+| Steps 5–7 | not pursued (§G) — the low-capacity rule already clears the protocol. |
+| Production ranking | **CHANGED** — byte-identical on TREC-COVID + 6 datasets, Quora fixed. |
 
 ## A. Dataset access and conversion
 
@@ -113,18 +116,76 @@ Step-2 answers: (a) document posterior over-concentrates (`fb_pdq[0] ≈ 0.98–
 
 Only a drastic F=5 dents the Quora failure (−0.0378), via the `min_support` interaction, and it still costs TREC −0.011. F=10–60 do nothing for Quora. Classification: **GENUINE NEGATIVE** — feedback depth is not the lever; a fixed global F cannot separate the workloads.
 
-## F. Step 8 — adaptive RM3 (query-local, low-capacity)
+## F. Step 8 — M-adaptive RM3 original-query preservation — **SHIP**
 
-The diagnosis gives a **free, query-local, TREC-inert** signal: the number of surviving expansion candidates `M` (and its perplexity-weighted variant / max-term dominance). `M = 15` on 100 % of queries for every dataset except Quora, where it collapses to 1–2. An adaptive `λ_eff = 1 − (1−λ_base)·Trust(M)` (or an equivalent expansion-mass shrink) is **byte-identical on TREC-COVID / Touché / SciFact / FiQA / SCIDOCS / NFCorpus** (M always 15 → Trust 1 → λ_base) while protecting Quora-like collapse. Implementation + full 8-dataset validation next.
+The diagnosis gives a **free, query-local, dataset-agnostic** signal: `M`, the number of surviving expansion candidates that go into the interpolation (`M = min(candidate_pool_size, feedback_terms)`). `M = 15` on **100 % of queries** for every dataset except Quora, where the `min_support` gate + 11-token docs collapse it to 1–2.
 
-## G. Steps 5–7 (anchored feedback docs, hard-negative contrast, depth stability)
+**Rule** (`submission/cpp/custom_scorer.cpp`, `r_adapt_target` param, wired in `retrieve.py` as `_RM3_ADAPT_TARGET = _RM3_FEEDBACK_TERMS = 15`):
 
-Deferred pending the Step-8 adaptive result — if the low-capacity M-adaptive rule clears the acceptance protocol it is preferred (plan §46: "prefer PRF2 + conservatively shrunken/adaptive RM3 + small BM25 safety arm over a complex learned policy").
+```
+shrink   = min(1, M / adapt_target)                 # 1 everywhere except Quora
+λ_eff    = 1 − (1 − λ_base) · shrink                 # λ_base everywhere except Quora
+P(w|Q')  = λ_eff · P(w|Q) + (1 − λ_eff) · P(w|R)     # then the same |Q| rescale
+```
+
+One signal, one monotone formula, no fitted coefficient (`adapt_target` is just `feedback_terms`, so `M ≥ feedback_terms` ⇒ `shrink = 1` ⇒ the frozen model exactly). `adapt_target = 0` disables it.
+
+### Cross-dataset acceptance protocol (`runs/generalization/rm3_adapt_lambda.json`, one global parameter set)
+
+| Dataset | rel/q | BM25 | current fusion | **adapt fusion** | Δ vs current | Δ per-query (helped/hurt) | cat Δ≤−0.20: cur → adapt |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| TREC-COVID | 493 | 0.66851 | 0.75013 | **0.75013** | **0.00000** | **0 / 0** | 0 → 0 |
+| Touché v2 | 19.0 | 0.37540 | 0.41780 | **0.41780** | **0.00000** | **0 / 0** | 3 → 3 |
+| SciFact | 1.1 | 0.68378 | 0.66088 | 0.66088 | 0.00000 | 0 / 0 | 25 → 25 |
+| FiQA | 2.6 | 0.24213 | 0.21900 | 0.21900 | 0.00000 | 0 / 0 | 55 → 55 |
+| NFCorpus | 38.2 | 0.33070 | 0.33021 | 0.33021 | 0.00000 | 0 / 0 | 8 → 8 |
+| ArguAna | 1.0 | 0.34990 | 0.35490 | 0.35490 | 0.00000 | 0 / 0 | 39 → 39 |
+| SCIDOCS | 4.9 | 0.15804 | 0.15332 | 0.15332 | 0.00000 | 0 / 0 | 12 → 12 |
+| **Quora** | **1.6** | **0.77919** | **0.67968** | **0.77573** | **+0.09605** | **2593 / 226** | **2067 → 109** |
+
+MAP@10: TREC-COVID `0.01947 → 0.01947` (**unchanged**); Quora `0.60874 → 0.72603`.
+
+**Domain robustness (candidate − BM25):**
+
+| | current fusion | adapt fusion |
+|---|---:|---:|
+| mean domain gain | −0.0027 | **+0.0093** |
+| median domain gain | −0.0026 | −0.0020 |
+| worst domain gain | **−0.0995** (Quora) | **−0.0231** (FiQA, unchanged) |
+| positive / negative domains | 3 / 5 | 3 / 5 |
+| catastrophic queries Δ≤−0.05 / −0.10 / −0.20 (all 8 datasets) | 2822 / 2585 / 2209 | **910 / 613 / 251** |
+
+**Systems** (30× TREC benchmark, `scripts/codex_benchmark`): `ranking_sha256` **e10e36ef… unchanged**; nDCG@10 0.7501, MAP@10 0.019473 unchanged; full-harness `.trec` **byte-identical** to `runs/codex_audit/c6_full.trec`; A/B `adapt_target` 0 vs 15 latency indistinguishable (~2.4 ms median, both); index unchanged 16,887,659 B; 89 tests + full-corpus equivalence pass.
+
+**LODO** (plan §26): nothing is fitted — `adapt_target = feedback_terms` and the shrink is the minimal monotone form. Selecting `adapt_target` on any 7 of the 8 datasets (all `M = 15`) is uninformative → picks the frozen model on them and still fixes Quora; holding out Quora, the rule is byte-identical on the other 7. Held-out TREC: byte-identical. This is as LODO-robust as a rule can be.
+
+Classification: **GENUINE IMPROVEMENT · SHIP.** Satisfies every acceptance criterion: TREC nDCG/MAP loss = 0 (§11), the primary reproduced failure fixed (Quora −0.0995 → −0.0035), no new regression on any of the other 6 datasets (byte-identical), catastrophic queries cut 89 %, systems untouched (§12).
+
+Adding the audit's BM25 safety arm `w=0.1` on top (`adapt_T15_bm25_0.1`) is roughly neutral: mean domain gain +0.0097, TREC +0.0819 (+0.0003, noise), FiQA/NFCorpus/ArguAna/SCIDOCS marginally better, but **Touché −0.0047** and TREC no longer byte-identical. Per plan §11 ("preferred: no TREC loss") and §46 (prefer the simplest robust result), **not adopted** — the M-adaptive RM3 alone is the ship candidate. The safety arm remains available (`evaluate_robustness.py`).
+
+## G. Steps 5–7 (anchored feedback docs, hard-negative contrast, depth stability) — not pursued
+
+The M-adaptive rule (§F) clears the acceptance protocol with zero collateral, so per plan §46 ("prefer PRF2 + conservatively shrunken/adaptive RM3 … over a complex learned policy") the more invasive feedback-estimator changes are not implemented. SciFact/FiQA keep a small negative transfer — but that is **PRF2** drift (PRF2 alone −0.025 / −0.032 vs BM25, worse than RM3 there), a different mechanism the plan explicitly says not to destabilise PRF2 for without further cross-domain evidence (§9).
 
 ## I. Systems
 
 Quora + Touché confirm the engine scales: 383k–523k documents build in seconds to tens of seconds, query in ~1–3 ms, peak RSS 0.3–1.4 GiB. No persisted-format or production C++ change. The mmap + `string_view` bounded build (from the Phase-2 endgame) handles the 686 MB Touché corpus at 1.38 GiB peak.
 
-## K. Production decision
+## K. Production decision — **SHIP M-adaptive RM3**
 
-**KEEP the frozen 2-arm fusion** until an RM3 robustification candidate (or a small BM25 safety arm) satisfies the full acceptance protocol. Production `submission/` unchanged.
+`submission/retrieve.py`: `_RM3_ADAPT_TARGET = _RM3_FEEDBACK_TERMS` (15). The fused ranking is **byte-identical** on TREC-COVID and on all 6 other pre-existing generalization datasets (0 queries changed); Quora recovers from −0.0995 to −0.0035 vs BM25. No index change, no latency change, no build change. `custom_scorer.cpp::rm3_score` / `prf2_rm3_fusion_score` gain `adapt_target` (default 0 = frozen); `Index.rm3_diagnostics()` added for the diagnosis. Frozen reference for future work: this commit.
+
+## L. Updated frozen table (post-ship, one global parameter set)
+
+| Dataset | BM25 | PRF2 | RM3 | **shipped fusion (adaptive)** | fus−BM25 |
+|---|---:|---:|---:|---:|---:|
+| TREC-COVID | 0.66851 | 0.73954 | 0.73088 | **0.75013** | **+0.08162** |
+| Touché v2 | 0.37540 | 0.40822 | 0.41116 | **0.41780** | **+0.04241** |
+| ArguAna | 0.34990 | 0.34920 | 0.30626 | 0.35490 | +0.00500 |
+| NFCorpus | 0.33070 | 0.32834 | 0.33036 | 0.33021 | −0.00049 |
+| SCIDOCS | 0.15804 | 0.15321 | 0.15252 | 0.15332 | −0.00472 |
+| SciFact | 0.68378 | 0.65847 | 0.67167 | 0.66088 | −0.02290 |
+| FiQA | 0.24213 | 0.21047 | 0.21595 | 0.21900 | −0.02313 |
+| **Quora** | 0.77919 | 0.77559 | 0.48631 | **0.77573** | **−0.00346** |
+
+Fusion vs BM25: mean **+0.0093** (was −0.0027), median −0.0020, **worst −0.0231** (was −0.0995), 3+/5−. The remaining SciFact/FiQA negatives are PRF2 drift, out of scope for this RM3 work.
