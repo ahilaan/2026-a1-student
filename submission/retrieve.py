@@ -29,19 +29,27 @@ from typing import List, Optional, Tuple
 from submission import bm25, boolean_vsm, custom_scorer
 from submission.indexer import InvertedIndex
 
-# Analyzer + BM25 config, chosen by scripts/tune_bm25.py's 5-fold
-# held-out parameter validation over the released dev topics (data/full/),
-# not a single dev-set grid search -- see the script's module docstring
-# and the run this was selected from (runs/tuning_results.json) for the
-# full methodology and results. All 5 folds independently selected
-# this same analyzer config and b, with k1 clustered at 2.0-2.4; a wider
-# k1 sweep (up to 10.0) confirmed nDCG@10 peaks smoothly at k1=2.4 rather
-# than being cut off at a grid edge. Full-dev-set nDCG@10 with this
-# config alone (no PRF yet): 0.6685 (vs. 0.5607 for the untuned
-# k1=1.2/b=0.75, no-stopword, no-stem starting point).
+# ============================================================================
+# BRANCH: student-competition (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md).
+# The `student` / `student-generalized` branch keeps _BM25_K1 = 2.4 and the
+# 2-arm RRF(PRF2* 1.0, RM3 0.4); this branch retargets the ranker at the
+# sparse / ad-hoc (Robust04-like) regime the private leaderboard suggests:
+#   * BM25 k1 2.4 -> 1.8  (the 2.4 was TREC-COVID-tuned and mildly
+#     sparse-adverse; k1=1.8/b=0.6 lifts Touche/SciFact/FiQA/ArguAna/Quora
+#     simultaneously -- portfolio_fullsweep.json)
+#   * a third BM25 arm in the outer RRF at weight 0.30, RM3 arm 0.4 -> 0.65
+# Cross-dataset (one global set, 8 collections): weighted proxy nDCG@10
+# 0.4665 -> 0.4744; Touche +0.031, SciFact +0.011, FiQA +0.007 vs the
+# generalized fusion; TREC-COVID 0.7473 -> 0.7409; catastrophic queries
+# (Delta<=-0.20) unchanged. See CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md
+# sections A-L and portfolio_lock / portfolio_competition_finalists.json.
+# ============================================================================
+
+# Analyzer config -- unchanged from the generalized branch (5-fold held-out
+# validated, scripts/tune_bm25.py). BM25 k1 is retuned cross-domain here.
 _ANALYZER_REMOVE_STOPWORDS = True
 _ANALYZER_STEM = True
-_BM25_K1 = 2.4
+_BM25_K1 = 1.8   # generalized branch: 2.4 (TREC-COVID-tuned)
 _BM25_B = 0.6
 
 # Pseudo-relevance feedback (submission/cpp/custom_scorer.cpp's
@@ -153,16 +161,17 @@ _RM3_RESCORE_POOL = _PRF2_RESCORE_POOL
 _RM3_ADAPT_TARGET = _RM3_FEEDBACK_TERMS
 
 # --- Reciprocal-rank fusion (Cormack et al. 2009):
-#   score(d) = 1/(c + rank_prf2(d)) + w / (c + rank_rm3(d)).
-# c is the standard stabiliser (60); w=0.4 on the RM3 arm was CV-selected
-# (picked on all 25 held-out folds). PRF2 ⊕ RM3 lifts full-dev nDCG@10
-# 0.7314 -> 0.7493 (+0.0179) and MAP@10 0.0181 -> 0.0195, and -- unlike
-# every other Phase-2 quality idea -- holds up under repeated nested topic
-# CV: mean dNDCG@10 +0.0179, median +0.0174, positive on 84% of held-out
-# folds (5 seeds x 5 folds), paired-bootstrap P(mean delta > 0) = 0.94.
-# See scripts/codex_fusion*.py, CODEX_AUDIT_LOG.md D.3/D.7,
-# runs/codex_audit/fusion*.json.
-_FUSION_W = 0.4
+#   score(d) = wb/(c+rank_bm25) + wp/(c+rank_prf2) + wr/(c+rank_rm3).
+# The generalized branch is 2-arm (wb=0, wp=1.0, wr=0.4), CV-selected on
+# TREC-COVID. This branch adds a BM25 arm and raises RM3 to move the
+# sparse / ad-hoc collections toward BM25 while keeping the feedback gains
+# on TREC-COVID and Touche (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md §E, one
+# global set across all 8 proxy collections). c=60, depth=100 unchanged
+# (the c/depth grid, §F, showed no lever).
+_FUSION_W_BM25 = 0.30
+_FUSION_W_PRF2 = 1.00
+_FUSION_W_RM3 = 0.65
+_FUSION_W = _FUSION_W_RM3   # back-compat alias for external callers
 _FUSION_C = 60.0
 _FUSION_DEPTH = 100
 
@@ -205,16 +214,19 @@ def load_index(index_dir: str) -> None:
     _INDEX._cpp.ensure_term_ids()
 
 
-def _rrf_fuse(prf_ranked, rm3_ranked, k):
-    """score(d) = 1/(c + rank_prf) + w/(c + rank_rm3); higher = better.
-    Docs missing from one arm just don't get that arm's term. Ties broken
-    by doc_id ascending for determinism."""
-    c, w = _FUSION_C, _FUSION_W
+def _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked=None):
+    """score(d) = wb/(c+rank_bm25) + wp/(c+rank_prf2) + wr/(c+rank_rm3);
+    higher = better. Docs missing from an arm just don't get that arm's
+    term. Ties broken by doc_id ascending for determinism."""
+    c = _FUSION_C
     fused = {}
+    if bm25_ranked and _FUSION_W_BM25:
+        for rank, (doc_id, _s) in enumerate(bm25_ranked, start=1):
+            fused[doc_id] = fused.get(doc_id, 0.0) + _FUSION_W_BM25 / (c + rank)
     for rank, (doc_id, _s) in enumerate(prf_ranked, start=1):
-        fused[doc_id] = fused.get(doc_id, 0.0) + 1.0 / (c + rank)
+        fused[doc_id] = fused.get(doc_id, 0.0) + _FUSION_W_PRF2 / (c + rank)
     for rank, (doc_id, _s) in enumerate(rm3_ranked, start=1):
-        fused[doc_id] = fused.get(doc_id, 0.0) + w / (c + rank)
+        fused[doc_id] = fused.get(doc_id, 0.0) + _FUSION_W_RM3 / (c + rank)
     ordered = sorted(fused.items(), key=lambda ds: (-ds[1], ds[0]))
     return ordered[:k]
 
@@ -222,9 +234,11 @@ def _rrf_fuse(prf_ranked, rm3_ranked, k):
 def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     """Return up to k (doc_id, score) pairs for `query`, best first.
 
-    Reciprocal-rank fusion of two pseudo-relevance-feedback rankings: the
-    heuristic count*IDF PRF and an RM3-style weighted relevance model.
-    See the module-level comments for the fusion rationale and validation.
+    student-competition: reciprocal-rank fusion of three rankings -- the
+    first-pass BM25, the heuristic PRF2* (P3-regularized), and an RM3-style
+    weighted relevance model -- weighted toward BM25 / RM3 relative to the
+    generalized branch. See the module-level comments and
+    CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md.
     """
     if _INDEX is None:
         raise RuntimeError(
@@ -237,12 +251,9 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     depth = max(k, _FUSION_DEPTH)
     # One combined pass: the analyze, first-pass BM25 feedback set, the
     # feedback-doc forward scan and the re-score-pool traversal are shared
-    # between the two arms instead of computed twice. With the robustness
-    # knobs at their frozen defaults the two returned rankings are
-    # byte-identical to separate prf2_score()/rm3_score() calls
-    # (tests/test_retrieve_fusion.py); the shipped _PRF2_COV_GAMMA applies
-    # the P3 coverage modulation to the PRF2 arm only, inside this pass.
-    prf_ranked, rm3_ranked = custom_scorer.prf2_rm3_fusion_score(
+    # by all three arms. p_emit_bm25=True adds the first-pass BM25 top-`depth`
+    # (a slice of the already-sorted feedback ranking -- no extra retrieval).
+    prf_ranked, rm3_ranked, bm25_ranked = custom_scorer.prf2_rm3_fusion_score(
         query, depth, k1=_BM25_K1, b=_BM25_B,
         p_feedback_docs=_PRF2_FEEDBACK_DOCS, p_expansion_terms=_PRF2_EXPANSION_TERMS,
         p_expansion_weight=_PRF2_EXPANSION_WEIGHT, p_support_frac=_PRF2_SUPPORT_FRAC,
@@ -253,9 +264,8 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         r_adapt_target=_RM3_ADAPT_TARGET, p_stab_demote=_PRF2_STAB_DEMOTE,
         p_anchor_eta=_PRF2_ANCHOR_ETA, p_exp_cap_rho=_PRF2_EXP_CAP_RHO,
         p_bm25_reg_beta=_PRF2_BM25_REG_BETA, p_cov_gamma=_PRF2_COV_GAMMA,
+        p_emit_bm25=True,
     )
-    if not rm3_ranked:
-        return prf_ranked[:k]
-    if not prf_ranked:
-        return rm3_ranked[:k]
-    return _rrf_fuse(prf_ranked, rm3_ranked, k)
+    if not prf_ranked and not rm3_ranked:
+        return bm25_ranked[:k]
+    return _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked)
