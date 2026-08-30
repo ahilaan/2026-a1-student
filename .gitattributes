@@ -16,6 +16,14 @@ PHASE2_FIRST_PLACE_OPTIMIZATION_PLAN.md export-ignore
 PHASE2_EXPERIMENT_LOG.md export-ignore
 CODEX_PHASE2_AUDIT_AND_ENDGAME.md export-ignore
 CODEX_AUDIT_LOG.md export-ignore
+CODEX_CROSS_DATASET_GENERALIZATION_AUDIT.md export-ignore
+GENERALIZATION_AUDIT_LOG.md export-ignore
+CODEX_ROBUST04_PRF_GENERALIZATION_PLAN.md export-ignore
+ROBUST_PRF_GENERALIZATION_LOG.md export-ignore
+data/generalization export-ignore
+runs/generalization export-ignore
+scripts/generalization export-ignore
+tests/test_generalization_tools.py export-ignore
 assignment1.pdf export-ignore
 .github export-ignore
 .gitignore export-ignore

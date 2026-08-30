@@ -1,0 +1,910 @@
+{
+  "baseline": "bm25",
+  "dataset": "beir/quora/test",
+  "num_queries": 10000,
+  "systems": {
+    "fusion": {
+      "aggregate": {
+        "map@10": 0.608743360088203,
+        "mrr": 0.645279126984127,
+        "ndcg@10": 0.6796764336676072,
+        "p@10": 0.11498
+      },
+      "best": [
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.7653606369886217,
+          "query": "Which are the top engineering colleges in India?",
+          "query_id": "241014",
+          "system_ndcg": 0.7653606369886217
+        },
+        {
+          "bm25_ndcg": 0.3010299956639812,
+          "delta_ndcg": 0.6989700043360187,
+          "query": "What are the best sites/YouTube channels about science?",
+          "query_id": "452327",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.3333333333333333,
+          "delta_ndcg": 0.6666666666666667,
+          "query": "Is CO2 polar or nonpolar?",
+          "query_id": "411409",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.3333333333333333,
+          "delta_ndcg": 0.6666666666666667,
+          "query": "How do you make money in your college?",
+          "query_id": "278888",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6366824387328317,
+          "query": "What are some horror movies of 2016 worth watching?",
+          "query_id": "142423",
+          "system_ndcg": 0.6366824387328317
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6309297535714575,
+          "query": "Which book is better for a GATE exam preparation?",
+          "query_id": "435015",
+          "system_ndcg": 0.6309297535714575
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "How do I start a free blog and monetize from it?",
+          "query_id": "81216",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Who is Sachin Tendulkar?",
+          "query_id": "47702",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Which would you prefer, tea or coffee?",
+          "query_id": "371280",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Are viruses living or non-living organisms?",
+          "query_id": "190688",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.123151194370365,
+          "delta_ndcg": 0.5993138969864685,
+          "query": "What do you see, hear, and feel when under the effects of DMT?",
+          "query_id": "228564",
+          "system_ndcg": 0.7224650913568336
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "How do investors feel about Verizon acquiring Yahoo?",
+          "query_id": "489372",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "Is it possible to create a space elevator using electromagnetic force fields?",
+          "query_id": "429956",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "How can I be my best self?",
+          "query_id": "415218",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "Just started to take antidepressant as part of my treatment, what should I expect now?",
+          "query_id": "304807",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "What is the deal with Trump's hair?",
+          "query_id": "288691",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.5,
+          "delta_ndcg": 0.5,
+          "query": "How much money is sufficient to live a peaceful life?",
+          "query_id": "534934",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.5,
+          "delta_ndcg": 0.5,
+          "query": "Where can I get high quality and professional interior and exterior painting at Brisbane?",
+          "query_id": "517054",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.5,
+          "delta_ndcg": 0.5,
+          "query": "How do people earn by uploading videos on YouTube?",
+          "query_id": "494194",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.5,
+          "delta_ndcg": 0.5,
+          "query": "Could someone explain about maximum entropy principle with simple example?",
+          "query_id": "461629",
+          "system_ndcg": 1.0
+        }
+      ],
+      "catastrophic_le_005": 2485,
+      "catastrophic_le_010": 2315,
+      "catastrophic_le_020": 2067,
+      "delta_ndcg_vs_bm25": -0.09951337213083984,
+      "helped": 265,
+      "hurt": 2640,
+      "median_delta": 0.0,
+      "p10_delta": -0.5,
+      "unchanged": 7095,
+      "worst": [
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Where is the best LG refrigerator repair center in Hyderabad?",
+          "query_id": "11110",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Which is the best online site to learn the C language?",
+          "query_id": "112583",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "If matter falls down, does antimatter fall up?",
+          "query_id": "122200",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What is the work culture like in BARC?",
+          "query_id": "123090",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Why are there so many questions on Quora that people could just search on Google?",
+          "query_id": "124931",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Do you think Western culture is superior (or inferior) in terms of morals, values, science, philosophy, and innovation with other cultures?",
+          "query_id": "130224",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Who are the bigger global competitor of bizbilla.com the global marketplace?",
+          "query_id": "137817",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Has a president elect ever been forced out of office before?",
+          "query_id": "138504",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Can we activate Jio sim in iphone 5s though bar code was generated in other phone?",
+          "query_id": "150790",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What is the craziest thing you've done in your college?",
+          "query_id": "152772",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What are the best ways to make seaweed jelly?",
+          "query_id": "158805",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What are the best you tube channels for undergraduate of Mathematics?",
+          "query_id": "159291",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What are some ways to gain 20 pounds in 2 months?",
+          "query_id": "171070",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What is the best essay you have ever read?",
+          "query_id": "176655",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Which is the best institute for IIT?",
+          "query_id": "178550",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What was your first reaction when you heard that Trump is the United States' new president?",
+          "query_id": "191083",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Who created this world?",
+          "query_id": "191677",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "When did you have your first sex?",
+          "query_id": "191954",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Where can I hire friendly and well-trained specialists in Sydney for fire protection?",
+          "query_id": "199521",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What's the best way of making porridge?",
+          "query_id": "199656",
+          "system_ndcg": 0.0
+        }
+      ]
+    },
+    "prf2": {
+      "aggregate": {
+        "map@10": 0.7260562344160079,
+        "mrr": 0.7655736904761905,
+        "ndcg@10": 0.7755892952222615,
+        "p@10": 0.11881000000000001
+      },
+      "best": [
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "How do I start a free blog and monetize from it?",
+          "query_id": "81216",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Who is Sachin Tendulkar?",
+          "query_id": "47702",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "Is it possible to create a space elevator using electromagnetic force fields?",
+          "query_id": "429956",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "How can I be my best self?",
+          "query_id": "415218",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "What is the deal with Trump's hair?",
+          "query_id": "288691",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.5,
+          "delta_ndcg": 0.5,
+          "query": "What is the biggest misconception about the military?",
+          "query_id": "348048",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "Which is a good bike, a Bullet or KTM Duke?",
+          "query_id": "509894",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "How does GST works?",
+          "query_id": "508584",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "What's the worst thing you've seen?",
+          "query_id": "502056",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "How is trump like compared to Clinton?",
+          "query_id": "473869",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "Who is upvoted more on Quora, men or women?",
+          "query_id": "450652",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "Which is the best earphone under 1500 rupees?",
+          "query_id": "444248",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "What is hybris?",
+          "query_id": "412216",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "What's the coolest WhatsApp status you have ever seen?",
+          "query_id": "373681",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "What do animal cells lack in comparison to human cells?",
+          "query_id": "347146",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "How do I retrieve whatsapp chats from my old phone?",
+          "query_id": "346907",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "Have you ever been stalked?",
+          "query_id": "331098",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "How do I convince my dad to let me get my ears pierced?",
+          "query_id": "212285",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "Is Season 4 of Sherlock the last season in the series?",
+          "query_id": "154323",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.6309297535714575,
+          "delta_ndcg": 0.36907024642854247,
+          "query": "How do I unlock a samsung?",
+          "query_id": "133444",
+          "system_ndcg": 1.0
+        }
+      ],
+      "catastrophic_le_005": 230,
+      "catastrophic_le_010": 174,
+      "catastrophic_le_020": 114,
+      "delta_ndcg_vs_bm25": -0.0036005105761854313,
+      "helped": 133,
+      "hurt": 336,
+      "median_delta": 0.0,
+      "p10_delta": 0.0,
+      "unchanged": 9531,
+      "worst": [
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Is life about money?",
+          "query_id": "271028",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What do you think about the recent conviction of Jayalalitha?",
+          "query_id": "33947",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.6845351232142712,
+          "query": "Which are some of the best jokes ever?",
+          "query_id": "536567",
+          "system_ndcg": 0.31546487678572877
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.6437928128919779,
+          "query": "Who created this world?",
+          "query_id": "191677",
+          "system_ndcg": 0.3562071871080222
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.6437928128919779,
+          "query": "Is universe energy infinite?",
+          "query_id": "445160",
+          "system_ndcg": 0.3562071871080222
+        },
+        {
+          "bm25_ndcg": 0.8772153153380493,
+          "delta_ndcg": -0.6131471927654584,
+          "query": "What has life taught you recently?",
+          "query_id": "223934",
+          "system_ndcg": 0.2640681225725909
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.6131471927654584,
+          "query": "Where can I buy an iPhone 7 cheaply in Korea? Hopefully for leasing for foreigners?",
+          "query_id": "312512",
+          "system_ndcg": 0.38685280723454163
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5693234419266069,
+          "query": "What is the hymen?",
+          "query_id": "142889",
+          "system_ndcg": 0.43067655807339306
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5693234419266069,
+          "query": "What do we need to have the best Halloween?",
+          "query_id": "1744",
+          "system_ndcg": 0.43067655807339306
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5693234419266069,
+          "query": "Why does meth cause sores?",
+          "query_id": "530321",
+          "system_ndcg": 0.43067655807339306
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5693234419266069,
+          "query": "What powers does the president of India have?",
+          "query_id": "91946",
+          "system_ndcg": 0.43067655807339306
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5443948504125397,
+          "query": "What is the monetary policy?",
+          "query_id": "106672",
+          "system_ndcg": 0.45560514958746035
+        },
+        {
+          "bm25_ndcg": 0.5012658353418871,
+          "delta_ndcg": -0.5012658353418871,
+          "query": "What exactly a debit card?",
+          "query_id": "240009",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5,
+          "query": "What are cyclone?",
+          "query_id": "139574",
+          "system_ndcg": 0.5
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5,
+          "query": "What are the best cameras for beginners?",
+          "query_id": "203996",
+          "system_ndcg": 0.5
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5,
+          "query": "How can you determine the relative mass of a proton?",
+          "query_id": "305282",
+          "system_ndcg": 0.5
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5,
+          "query": "How can be arthritis cured?",
+          "query_id": "338983",
+          "system_ndcg": 0.5
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -0.5,
+          "query": "What is TIC?",
+          "query_id": "455630",
+          "system_ndcg": 0.5
+        },
+        {
+          "bm25_ndcg": 0.44846790269711634,
+          "delta_ndcg": -0.44846790269711634,
+          "query": "Why do earthquakes come?",
+          "query_id": "432647",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": -0.43067655807339306,
+          "query": "What is the best guitar?",
+          "query_id": "247409",
+          "system_ndcg": 0.0
+        }
+      ]
+    },
+    "rm3": {
+      "aggregate": {
+        "map@10": 0.44530759613799153,
+        "mrr": 0.4754513095238095,
+        "ndcg@10": 0.4863141958428585,
+        "p@10": 0.07845
+      },
+      "best": [
+        {
+          "bm25_ndcg": 0.123151194370365,
+          "delta_ndcg": 0.7946775459209726,
+          "query": "What do you see, hear, and feel when under the effects of DMT?",
+          "query_id": "228564",
+          "system_ndcg": 0.9178287402913377
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.7653606369886217,
+          "query": "Which are the top engineering colleges in India?",
+          "query_id": "241014",
+          "system_ndcg": 0.7653606369886217
+        },
+        {
+          "bm25_ndcg": 0.3333333333333333,
+          "delta_ndcg": 0.6666666666666667,
+          "query": "Is CO2 polar or nonpolar?",
+          "query_id": "411409",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.3333333333333333,
+          "delta_ndcg": 0.6666666666666667,
+          "query": "How do you make money in your college?",
+          "query_id": "278888",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.3562071871080222,
+          "delta_ndcg": 0.6437928128919779,
+          "query": "How do I change picture on Yahoo! Mail?",
+          "query_id": "35645",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6366824387328317,
+          "query": "What are some horror movies of 2016 worth watching?",
+          "query_id": "142423",
+          "system_ndcg": 0.6366824387328317
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6309297535714575,
+          "query": "If I travel a lot how can I make money off of it?",
+          "query_id": "523551",
+          "system_ndcg": 0.6309297535714575
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6309297535714575,
+          "query": "Which book is better for a GATE exam preparation?",
+          "query_id": "435015",
+          "system_ndcg": 0.6309297535714575
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6309297535714575,
+          "query": "Which laptop is the best for an engineering student?",
+          "query_id": "398334",
+          "system_ndcg": 0.6309297535714575
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6309297535714575,
+          "query": "What is the best way to work abroad?",
+          "query_id": "34304",
+          "system_ndcg": 0.6309297535714575
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.6309297535714575,
+          "query": "How do I learn professional photography?",
+          "query_id": "286781",
+          "system_ndcg": 0.6309297535714575
+        },
+        {
+          "bm25_ndcg": 0.3347975674340217,
+          "delta_ndcg": 0.6171733685546288,
+          "query": "Lets say that gravity turned off for 5 minutes max. What would happen to earth and the people on it?",
+          "query_id": "194310",
+          "system_ndcg": 0.9519709359886506
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Interface in asp.net c#?",
+          "query_id": "91876",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "How do I start a free blog and monetize from it?",
+          "query_id": "81216",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Who is Sachin Tendulkar?",
+          "query_id": "47702",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "Which would you prefer, tea or coffee?",
+          "query_id": "371280",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.38685280723454163,
+          "delta_ndcg": 0.6131471927654584,
+          "query": "What is the best cartoon ever and why?",
+          "query_id": "26524",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.24738635904833417,
+          "delta_ndcg": 0.6060947530696029,
+          "query": "How can I improve my social circle?",
+          "query_id": "28379",
+          "system_ndcg": 0.8534811121179371
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "How do investors feel about Verizon acquiring Yahoo?",
+          "query_id": "489372",
+          "system_ndcg": 1.0
+        },
+        {
+          "bm25_ndcg": 0.43067655807339306,
+          "delta_ndcg": 0.5693234419266069,
+          "query": "Just started to take antidepressant as part of my treatment, what should I expect now?",
+          "query_id": "304807",
+          "system_ndcg": 1.0
+        }
+      ],
+      "catastrophic_le_005": 3912,
+      "catastrophic_le_010": 3885,
+      "catastrophic_le_020": 3790,
+      "delta_ndcg_vs_bm25": -0.29287560995558853,
+      "helped": 179,
+      "hurt": 3926,
+      "median_delta": 0.0,
+      "p10_delta": -1.0,
+      "unchanged": 5895,
+      "worst": [
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Why is the melting point of diamond so much higher than silicon?",
+          "query_id": "100001",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Is it 'normal' to be a virgin at 27?",
+          "query_id": "100057",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What are signs that your guy friend/ buddy is flirting with you (we are both in our mid twenties)?",
+          "query_id": "100293",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What percent of Americans voted in the 2012 presidential election?",
+          "query_id": "100914",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Why don't Indian cricketers play in T20 leagues around the world,except the IPL?",
+          "query_id": "101242",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "How do I get blue tick for my facebook page?",
+          "query_id": "102105",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "When do we get the PTE academic exam results?",
+          "query_id": "102469",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What are the advantages of drinking wine?",
+          "query_id": "102735",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "How much equity do I give an app developer?",
+          "query_id": "103280",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Why don't people worship Bramha?",
+          "query_id": "10332",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What is a trusted website for an online data entry job?",
+          "query_id": "103567",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Why do state troopers follow football coaches onto the field for the handshake at the end of the game?",
+          "query_id": "104281",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Where can I buy good silk bedding?",
+          "query_id": "104328",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Did Einstein believe in God?",
+          "query_id": "104791",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Are there any NGOs in Pune where I can teach kids on weekends?",
+          "query_id": "104914",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "If I viewed someone on LinkedIn then deleted my account, can they still see that I viewed them?",
+          "query_id": "105181",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What is the significant difference between hard water and soft water? What are their uses?",
+          "query_id": "105626",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Whai is Best option to choose aee (drilling) mechanical over aee mechanical?",
+          "query_id": "105739",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "Allergies: why are some allergies more common than others?",
+          "query_id": "106106",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 1.0,
+          "delta_ndcg": -1.0,
+          "query": "What is the monetary policy?",
+          "query_id": "106672",
+          "system_ndcg": 0.0
+        }
+      ]
+    }
+  }
+}

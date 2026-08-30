@@ -1,0 +1,23 @@
+{
+  "declared_docs": 528155,
+  "declared_qrels": 311410,
+  "declared_queries": 250,
+  "documents_accessible": false,
+  "documents_error": "FileNotFoundError: /home/ahilaan/.ir_datasets/disks45/corpus",
+  "first_query_id": "301",
+  "ir_datasets_id": "disks45/nocr/trec-robust-2004",
+  "qrel_fields": [
+    "doc_id",
+    "iteration",
+    "query_id",
+    "relevance"
+  ],
+  "qrels_accessible": true,
+  "query_fields": [
+    "description",
+    "narrative",
+    "query_id",
+    "title"
+  ],
+  "topics_accessible": true
+}

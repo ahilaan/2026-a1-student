@@ -1,0 +1,187 @@
+{
+  "final_rule_results": [
+    {
+      "dataset": "beir/arguana",
+      "delta_map_vs_bm25": 0.0029733681049470525,
+      "delta_map_vs_current": 0.0002706654022443496,
+      "delta_ndcg_vs_bm25": 0.005209517349759256,
+      "delta_ndcg_vs_current": 0.00020644053784683435,
+      "queries_using_bm25": 78,
+      "queries_using_feedback": 1328
+    },
+    {
+      "dataset": "beir/fiqa/test",
+      "delta_map_vs_bm25": -0.01542743308809226,
+      "delta_map_vs_current": 0.005989047496570657,
+      "delta_ndcg_vs_bm25": -0.01612418943338438,
+      "delta_ndcg_vs_current": 0.00700696206847419,
+      "queries_using_bm25": 128,
+      "queries_using_feedback": 520
+    },
+    {
+      "dataset": "beir/nfcorpus/test",
+      "delta_map_vs_bm25": 0.0016538935698968793,
+      "delta_map_vs_current": 0.0021754265000648687,
+      "delta_ndcg_vs_bm25": 0.003899035409512222,
+      "delta_ndcg_vs_current": 0.0043912591219545626,
+      "queries_using_bm25": 190,
+      "queries_using_feedback": 133
+    },
+    {
+      "dataset": "beir/scidocs",
+      "delta_map_vs_bm25": -0.001100952380952381,
+      "delta_map_vs_current": 0.0016433730158730167,
+      "delta_ndcg_vs_bm25": -0.002377524471018959,
+      "delta_ndcg_vs_current": 0.002344148725069446,
+      "queries_using_bm25": 253,
+      "queries_using_feedback": 747
+    },
+    {
+      "dataset": "beir/scifact/test",
+      "delta_map_vs_bm25": -0.016045767195767197,
+      "delta_map_vs_current": 0.008875661375661342,
+      "delta_ndcg_vs_bm25": -0.01595462500955135,
+      "delta_ndcg_vs_current": 0.006944799724054273,
+      "queries_using_bm25": 97,
+      "queries_using_feedback": 203
+    },
+    {
+      "dataset": "local/trec-covid-dev",
+      "delta_map_vs_bm25": 0.0025889979349245067,
+      "delta_map_vs_current": 1.734723475976807e-18,
+      "delta_ndcg_vs_bm25": 0.08162261457553047,
+      "delta_ndcg_vs_current": 2.7755575615628914e-17,
+      "queries_using_bm25": 0,
+      "queries_using_feedback": 50
+    }
+  ],
+  "final_rule_selected_on_all_audit_datasets": {
+    "direction": "le",
+    "feature": "mean_query_idf",
+    "threshold": 4.133826120555038,
+    "training_objective": -0.006745051363243172,
+    "training_quantile": 0.8
+  },
+  "leave_one_dataset_out": [
+    {
+      "held_out": "beir/arguana",
+      "result": {
+        "dataset": "beir/arguana",
+        "delta_map_vs_bm25": 0.0,
+        "delta_map_vs_current": -0.002702702702702703,
+        "delta_ndcg_vs_bm25": 0.0,
+        "delta_ndcg_vs_current": -0.005003076811912421,
+        "queries_using_bm25": 1406,
+        "queries_using_feedback": 0
+      },
+      "selected_rule": {
+        "direction": "le",
+        "feature": "bm25_score_cv",
+        "threshold": 0.09389034540515097,
+        "training_objective": -0.0058783652606546975,
+        "training_quantile": 0.4
+      }
+    },
+    {
+      "held_out": "beir/fiqa/test",
+      "result": {
+        "dataset": "beir/fiqa/test",
+        "delta_map_vs_bm25": -0.01598735177369988,
+        "delta_map_vs_current": 0.005429128810963038,
+        "delta_ndcg_vs_bm25": -0.017846816362751417,
+        "delta_ndcg_vs_current": 0.005284335139107154,
+        "queries_using_bm25": 239,
+        "queries_using_feedback": 409
+      },
+      "selected_rule": {
+        "direction": "le",
+        "feature": "bm25_score_cv",
+        "threshold": 0.09966175162794831,
+        "training_objective": 0.0071084519834268235,
+        "training_quantile": 0.2
+      }
+    },
+    {
+      "held_out": "beir/nfcorpus/test",
+      "result": {
+        "dataset": "beir/nfcorpus/test",
+        "delta_map_vs_bm25": -0.0013607490921364667,
+        "delta_map_vs_current": -0.0008392161619684773,
+        "delta_ndcg_vs_bm25": -0.001762418906339805,
+        "delta_ndcg_vs_current": -0.0012701951938974638,
+        "queries_using_bm25": 178,
+        "queries_using_feedback": 145
+      },
+      "selected_rule": {
+        "direction": "le",
+        "feature": "prf2_rm3_rbo50_p09",
+        "threshold": 0.6951911706518666,
+        "training_objective": -0.006148452648497964,
+        "training_quantile": 0.5
+      }
+    },
+    {
+      "held_out": "beir/scidocs",
+      "result": {
+        "dataset": "beir/scidocs",
+        "delta_map_vs_bm25": -0.0005933531746031745,
+        "delta_map_vs_current": 0.0021509722222222234,
+        "delta_ndcg_vs_bm25": -0.0014955868924960455,
+        "delta_ndcg_vs_current": 0.0032260863035923596,
+        "queries_using_bm25": 560,
+        "queries_using_feedback": 440
+      },
+      "selected_rule": {
+        "direction": "ge",
+        "feature": "bm25_score_entropy",
+        "threshold": 0.9984681498411265,
+        "training_objective": -0.005494885634479332,
+        "training_quantile": 0.8
+      }
+    },
+    {
+      "held_out": "beir/scifact/test",
+      "result": {
+        "dataset": "beir/scifact/test",
+        "delta_map_vs_bm25": -0.016045767195767197,
+        "delta_map_vs_current": 0.008875661375661342,
+        "delta_ndcg_vs_bm25": -0.01595462500955135,
+        "delta_ndcg_vs_current": 0.006944799724054273,
+        "queries_using_bm25": 101,
+        "queries_using_feedback": 199
+      },
+      "selected_rule": {
+        "direction": "le",
+        "feature": "mean_query_idf",
+        "threshold": 4.0902640211915635,
+        "training_objective": -0.001968069595965837,
+        "training_quantile": 0.8
+      }
+    },
+    {
+      "held_out": "local/trec-covid-dev",
+      "result": {
+        "dataset": "local/trec-covid-dev",
+        "delta_map_vs_bm25": 0.0,
+        "delta_map_vs_current": -0.002588997934924505,
+        "delta_ndcg_vs_bm25": 0.0,
+        "delta_ndcg_vs_current": -0.08162261457553044,
+        "queries_using_bm25": 50,
+        "queries_using_feedback": 0
+      },
+      "selected_rule": {
+        "direction": "ge",
+        "feature": "bm25_score_cv",
+        "threshold": 0.711770620471084,
+        "training_objective": 0.0007742948551387222,
+        "training_quantile": 0.9
+      }
+    }
+  ],
+  "objective": "mean dataset nDCG gain vs BM25 - absolute worst negative gain",
+  "protocol": "one qrel-free feature, one threshold; dataset-level leave-one-dataset-out selection",
+  "trec_guard": {
+    "map_loss_vs_current_max": 0.0005,
+    "ndcg_loss_vs_current_max": 0.003
+  }
+}

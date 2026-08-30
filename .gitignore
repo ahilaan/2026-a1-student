@@ -7,6 +7,16 @@ runs/*
 runs/codex_audit/*
 !runs/codex_audit/*.json
 data/full/
+data/generalization/
+
+# Cross-dataset research outputs: retain compact JSON evidence, never
+# downloaded corpora or persisted experimental indexes.
+!runs/generalization/
+runs/generalization/*
+!runs/generalization/*.json
+!runs/generalization/robust04/
+runs/generalization/robust04/*
+!runs/generalization/robust04/*.json
 .DS_Store
 *.egg-info/
 *.aux

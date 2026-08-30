@@ -1,0 +1,910 @@
+{
+  "baseline": "bm25",
+  "dataset": "beir/webis-touche2020/v2",
+  "num_queries": 49,
+  "systems": {
+    "fusion": {
+      "aggregate": {
+        "map@10": 0.16852600302563503,
+        "mrr": 0.7312925170068028,
+        "ndcg@10": 0.41780478487723033,
+        "p@10": 0.37959183673469393
+      },
+      "best": [
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.5677211578528083,
+          "query": "Should gay marriage be legal?",
+          "query_id": "19",
+          "system_ndcg": 0.5677211578528083
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.4690000933206747,
+          "query": "Should abortion be legal?",
+          "query_id": "8",
+          "system_ndcg": 0.4690000933206747
+        },
+        {
+          "bm25_ndcg": 0.3882251478215035,
+          "delta_ndcg": 0.2673224591061564,
+          "query": "Should net neutrality be restored?",
+          "query_id": "46",
+          "system_ndcg": 0.6555476069276599
+        },
+        {
+          "bm25_ndcg": 0.16421958630632802,
+          "delta_ndcg": 0.2360860818122766,
+          "query": "Should any vaccines be required for children?",
+          "query_id": "10",
+          "system_ndcg": 0.40030566811860463
+        },
+        {
+          "bm25_ndcg": 0.1610425878239398,
+          "delta_ndcg": 0.21745833104264287,
+          "query": "Should recreational marijuana be legal?",
+          "query_id": "17",
+          "system_ndcg": 0.37850091886658266
+        },
+        {
+          "bm25_ndcg": 0.49848277925128087,
+          "delta_ndcg": 0.20492382399269365,
+          "query": "Should churches remain tax-exempt?",
+          "query_id": "18",
+          "system_ndcg": 0.7034066032439745
+        },
+        {
+          "bm25_ndcg": 0.20827328063201606,
+          "delta_ndcg": 0.18310848049356004,
+          "query": "Should corporal punishment be used in schools?",
+          "query_id": "4",
+          "system_ndcg": 0.3913817611255761
+        },
+        {
+          "bm25_ndcg": 0.02208474115146301,
+          "delta_ndcg": 0.1663594109762524,
+          "query": "Should the death penalty be allowed?",
+          "query_id": "40",
+          "system_ndcg": 0.1884441521277154
+        },
+        {
+          "bm25_ndcg": 0.30265281031773755,
+          "delta_ndcg": 0.1630807080464461,
+          "query": "Is homework beneficial?",
+          "query_id": "47",
+          "system_ndcg": 0.46573351836418364
+        },
+        {
+          "bm25_ndcg": 0.43059883389559306,
+          "delta_ndcg": 0.1601748454025348,
+          "query": "Is golf a sport?",
+          "query_id": "36",
+          "system_ndcg": 0.5907736792981279
+        },
+        {
+          "bm25_ndcg": 0.45177142974188694,
+          "delta_ndcg": 0.14082920219139566,
+          "query": "Should student loan debt be easier to discharge in bankruptcy?",
+          "query_id": "41",
+          "system_ndcg": 0.5926006319332826
+        },
+        {
+          "bm25_ndcg": 0.35732207550796097,
+          "delta_ndcg": 0.13892442183454762,
+          "query": "Is human activity primarily responsible for global climate change?",
+          "query_id": "21",
+          "system_ndcg": 0.4962464973425086
+        },
+        {
+          "bm25_ndcg": 0.41518589781241666,
+          "delta_ndcg": 0.1318026444049799,
+          "query": "Should prescription drugs be advertised directly to consumers?",
+          "query_id": "16",
+          "system_ndcg": 0.5469885422173966
+        },
+        {
+          "bm25_ndcg": 0.28620837609356564,
+          "delta_ndcg": 0.1280720020897102,
+          "query": "Is a college education worth it?",
+          "query_id": "6",
+          "system_ndcg": 0.41428037818327584
+        },
+        {
+          "bm25_ndcg": 0.1785794741486016,
+          "delta_ndcg": 0.11816215175258526,
+          "query": "Does lowering the federal corporate income tax rate create jobs?",
+          "query_id": "24",
+          "system_ndcg": 0.29674162590118686
+        },
+        {
+          "bm25_ndcg": 0.39178032244695754,
+          "delta_ndcg": 0.09849111144261985,
+          "query": "Should euthanasia or physician-assisted suicide be legal?",
+          "query_id": "23",
+          "system_ndcg": 0.4902714338895774
+        },
+        {
+          "bm25_ndcg": 0.7289722956499154,
+          "delta_ndcg": 0.08666208587841628,
+          "query": "Is cell phone radiation safe?",
+          "query_id": "37",
+          "system_ndcg": 0.8156343815283317
+        },
+        {
+          "bm25_ndcg": 0.2735872697693364,
+          "delta_ndcg": 0.08536694040229825,
+          "query": "Should students have to wear school uniforms?",
+          "query_id": "9",
+          "system_ndcg": 0.35895421017163465
+        },
+        {
+          "bm25_ndcg": 0.026690072532760067,
+          "delta_ndcg": 0.07149958575624975,
+          "query": "Should birth control pills be available over the counter?",
+          "query_id": "12",
+          "system_ndcg": 0.09818965828900982
+        },
+        {
+          "bm25_ndcg": 0.17366667134799177,
+          "delta_ndcg": 0.06314075019918605,
+          "query": "Should the voting age be lowered?",
+          "query_id": "48",
+          "system_ndcg": 0.23680742154717782
+        }
+      ],
+      "catastrophic_le_005": 10,
+      "catastrophic_le_010": 8,
+      "catastrophic_le_020": 3,
+      "delta_ndcg_vs_bm25": 0.04240923921900595,
+      "helped": 33,
+      "hurt": 15,
+      "median_delta": 0.03181484596197709,
+      "p10_delta": -0.15518841096850308,
+      "unchanged": 1,
+      "worst": [
+        {
+          "bm25_ndcg": 0.45612215163952946,
+          "delta_ndcg": -0.45612215163952946,
+          "query": "Should fighting be allowed in hockey?",
+          "query_id": "42",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.45449827622138,
+          "delta_ndcg": -0.2909568896010837,
+          "query": "Should people become vegetarian?",
+          "query_id": "33",
+          "system_ndcg": 0.16354138662029633
+        },
+        {
+          "bm25_ndcg": 0.6421867266689009,
+          "delta_ndcg": -0.2336508082431053,
+          "query": "Should marijuana be a medical option?",
+          "query_id": "38",
+          "system_ndcg": 0.40853591842579556
+        },
+        {
+          "bm25_ndcg": 0.2653202480951356,
+          "delta_ndcg": -0.170103338439667,
+          "query": "Should the government allow illegal immigrants to become citizens?",
+          "query_id": "29",
+          "system_ndcg": 0.09521690965546861
+        },
+        {
+          "bm25_ndcg": 0.2882482022578178,
+          "delta_ndcg": -0.15618529660082117,
+          "query": "Should election day be a national holiday?",
+          "query_id": "44",
+          "system_ndcg": 0.1320629056569966
+        },
+        {
+          "bm25_ndcg": 0.4548442212579179,
+          "delta_ndcg": -0.15493918956042357,
+          "query": "Should the penny stay in circulation?",
+          "query_id": "45",
+          "system_ndcg": 0.29990503169749433
+        },
+        {
+          "bm25_ndcg": 0.4351098955930419,
+          "delta_ndcg": -0.13708259747079032,
+          "query": "Should more gun control laws be enacted?",
+          "query_id": "27",
+          "system_ndcg": 0.2980272981222516
+        },
+        {
+          "bm25_ndcg": 0.878866987753439,
+          "delta_ndcg": -0.12457923613087041,
+          "query": "Should everyone get a universal basic income?",
+          "query_id": "50",
+          "system_ndcg": 0.7542877516225686
+        },
+        {
+          "bm25_ndcg": 0.3052348839397011,
+          "delta_ndcg": -0.06531398913732031,
+          "query": "Do standardized tests improve education?",
+          "query_id": "26",
+          "system_ndcg": 0.2399208948023808
+        },
+        {
+          "bm25_ndcg": 0.30781594900020626,
+          "delta_ndcg": -0.05491284500803417,
+          "query": "Is sexual orientation determined at birth?",
+          "query_id": "14",
+          "system_ndcg": 0.2529031039921721
+        },
+        {
+          "bm25_ndcg": 0.7469936685234897,
+          "delta_ndcg": -0.04155100363766251,
+          "query": "Should bottled water be banned?",
+          "query_id": "43",
+          "system_ndcg": 0.7054426648858272
+        },
+        {
+          "bm25_ndcg": 0.17630010660342912,
+          "delta_ndcg": -0.037437662729874616,
+          "query": "Should animals be used for scientific or commercial testing?",
+          "query_id": "15",
+          "system_ndcg": 0.1388624438735545
+        },
+        {
+          "bm25_ndcg": 0.6842818064693691,
+          "delta_ndcg": -0.0341036412663831,
+          "query": "Is vaping with e-cigarettes safe?",
+          "query_id": "2",
+          "system_ndcg": 0.650178165202986
+        },
+        {
+          "bm25_ndcg": 0.45374257454118544,
+          "delta_ndcg": -0.02881656072451444,
+          "query": "Should social security be privatized?",
+          "query_id": "5",
+          "system_ndcg": 0.424926013816671
+        },
+        {
+          "bm25_ndcg": 0.3819603371583235,
+          "delta_ndcg": -0.0055143848790809025,
+          "query": "Should felons who have completed their sentence be allowed to vote?",
+          "query_id": "7",
+          "system_ndcg": 0.3764459522792426
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.0,
+          "query": "Should insider trading be allowed?",
+          "query_id": "3",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.6300426811446145,
+          "delta_ndcg": 0.0031769984823882824,
+          "query": "Should body cameras be mandatory for police?",
+          "query_id": "49",
+          "system_ndcg": 0.6332196796270028
+        },
+        {
+          "bm25_ndcg": 0.6235744328990729,
+          "delta_ndcg": 0.013577946890512615,
+          "query": "Should adults have the right to carry a concealed handgun?",
+          "query_id": "30",
+          "system_ndcg": 0.6371523797895855
+        },
+        {
+          "bm25_ndcg": 0.45752217300248016,
+          "delta_ndcg": 0.013691322105375714,
+          "query": "Are social networking sites good for our society?",
+          "query_id": "34",
+          "system_ndcg": 0.4712134951078559
+        },
+        {
+          "bm25_ndcg": 0.0636207881989517,
+          "delta_ndcg": 0.014777480779723629,
+          "query": "Should prostitution be legal?",
+          "query_id": "28",
+          "system_ndcg": 0.07839826897867533
+        }
+      ]
+    },
+    "prf2": {
+      "aggregate": {
+        "map@10": 0.16325367846688563,
+        "mrr": 0.7433916423712342,
+        "ndcg@10": 0.40822015418341007,
+        "p@10": 0.3591836734693878
+      },
+      "best": [
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.5541432109622957,
+          "query": "Should gay marriage be legal?",
+          "query_id": "19",
+          "system_ndcg": 0.5541432109622957
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.4690000933206747,
+          "query": "Should abortion be legal?",
+          "query_id": "8",
+          "system_ndcg": 0.4690000933206747
+        },
+        {
+          "bm25_ndcg": 0.3882251478215035,
+          "delta_ndcg": 0.2329915135025611,
+          "query": "Should net neutrality be restored?",
+          "query_id": "46",
+          "system_ndcg": 0.6212166613240646
+        },
+        {
+          "bm25_ndcg": 0.026690072532760067,
+          "delta_ndcg": 0.22712651210295454,
+          "query": "Should birth control pills be available over the counter?",
+          "query_id": "12",
+          "system_ndcg": 0.2538165846357146
+        },
+        {
+          "bm25_ndcg": 0.1610425878239398,
+          "delta_ndcg": 0.21755621821512136,
+          "query": "Should recreational marijuana be legal?",
+          "query_id": "17",
+          "system_ndcg": 0.37859880603906115
+        },
+        {
+          "bm25_ndcg": 0.35732207550796097,
+          "delta_ndcg": 0.2147995736577492,
+          "query": "Is human activity primarily responsible for global climate change?",
+          "query_id": "21",
+          "system_ndcg": 0.5721216491657102
+        },
+        {
+          "bm25_ndcg": 0.17630010660342912,
+          "delta_ndcg": 0.1858107168722781,
+          "query": "Should animals be used for scientific or commercial testing?",
+          "query_id": "15",
+          "system_ndcg": 0.3621108234757072
+        },
+        {
+          "bm25_ndcg": 0.45177142974188694,
+          "delta_ndcg": 0.16879129825151235,
+          "query": "Should student loan debt be easier to discharge in bankruptcy?",
+          "query_id": "41",
+          "system_ndcg": 0.6205627279933993
+        },
+        {
+          "bm25_ndcg": 0.39178032244695754,
+          "delta_ndcg": 0.16850398036660302,
+          "query": "Should euthanasia or physician-assisted suicide be legal?",
+          "query_id": "23",
+          "system_ndcg": 0.5602843028135606
+        },
+        {
+          "bm25_ndcg": 0.30265281031773755,
+          "delta_ndcg": 0.16634728300293716,
+          "query": "Is homework beneficial?",
+          "query_id": "47",
+          "system_ndcg": 0.4690000933206747
+        },
+        {
+          "bm25_ndcg": 0.20827328063201606,
+          "delta_ndcg": 0.1616840382233693,
+          "query": "Should corporal punishment be used in schools?",
+          "query_id": "4",
+          "system_ndcg": 0.36995731885538535
+        },
+        {
+          "bm25_ndcg": 0.43059883389559306,
+          "delta_ndcg": 0.1601748454025348,
+          "query": "Is golf a sport?",
+          "query_id": "36",
+          "system_ndcg": 0.5907736792981279
+        },
+        {
+          "bm25_ndcg": 0.16421958630632802,
+          "delta_ndcg": 0.15269660600315552,
+          "query": "Should any vaccines be required for children?",
+          "query_id": "10",
+          "system_ndcg": 0.31691619230948354
+        },
+        {
+          "bm25_ndcg": 0.2735872697693364,
+          "delta_ndcg": 0.15162116385668728,
+          "query": "Should students have to wear school uniforms?",
+          "query_id": "9",
+          "system_ndcg": 0.4252084336260237
+        },
+        {
+          "bm25_ndcg": 0.41518589781241666,
+          "delta_ndcg": 0.1494674530923673,
+          "query": "Should prescription drugs be advertised directly to consumers?",
+          "query_id": "16",
+          "system_ndcg": 0.564653350904784
+        },
+        {
+          "bm25_ndcg": 0.49848277925128087,
+          "delta_ndcg": 0.13866960053830463,
+          "query": "Should churches remain tax-exempt?",
+          "query_id": "18",
+          "system_ndcg": 0.6371523797895855
+        },
+        {
+          "bm25_ndcg": 0.1785794741486016,
+          "delta_ndcg": 0.1314573390102171,
+          "query": "Does lowering the federal corporate income tax rate create jobs?",
+          "query_id": "24",
+          "system_ndcg": 0.3100368131588187
+        },
+        {
+          "bm25_ndcg": 0.503606702604699,
+          "delta_ndcg": 0.0987210645321337,
+          "query": "Should the federal minimum wage be increased?",
+          "query_id": "39",
+          "system_ndcg": 0.6023277671368327
+        },
+        {
+          "bm25_ndcg": 0.0636207881989517,
+          "delta_ndcg": 0.07524165567460281,
+          "query": "Should prostitution be legal?",
+          "query_id": "28",
+          "system_ndcg": 0.1388624438735545
+        },
+        {
+          "bm25_ndcg": 0.8212189723488843,
+          "delta_ndcg": 0.06154555193061495,
+          "query": "Should teachers get tenure?",
+          "query_id": "1",
+          "system_ndcg": 0.8827645242794993
+        }
+      ],
+      "catastrophic_le_005": 13,
+      "catastrophic_le_010": 10,
+      "catastrophic_le_020": 5,
+      "delta_ndcg_vs_bm25": 0.032824608525185754,
+      "helped": 30,
+      "hurt": 17,
+      "median_delta": 0.03181484596197709,
+      "p10_delta": -0.17120920471082823,
+      "unchanged": 2,
+      "worst": [
+        {
+          "bm25_ndcg": 0.45612215163952946,
+          "delta_ndcg": -0.45612215163952946,
+          "query": "Should fighting be allowed in hockey?",
+          "query_id": "42",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.4351098955930419,
+          "delta_ndcg": -0.29549175003929284,
+          "query": "Should more gun control laws be enacted?",
+          "query_id": "27",
+          "system_ndcg": 0.1396181455537491
+        },
+        {
+          "bm25_ndcg": 0.2882482022578178,
+          "delta_ndcg": -0.2882482022578178,
+          "query": "Should election day be a national holiday?",
+          "query_id": "44",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.6421867266689009,
+          "delta_ndcg": -0.2832325164972662,
+          "query": "Should marijuana be a medical option?",
+          "query_id": "38",
+          "system_ndcg": 0.35895421017163465
+        },
+        {
+          "bm25_ndcg": 0.45449827622138,
+          "delta_ndcg": -0.20483424751859083,
+          "query": "Should people become vegetarian?",
+          "query_id": "33",
+          "system_ndcg": 0.24966402870278917
+        },
+        {
+          "bm25_ndcg": 0.30781594900020626,
+          "delta_ndcg": -0.16280294400888762,
+          "query": "Is sexual orientation determined at birth?",
+          "query_id": "14",
+          "system_ndcg": 0.14501300499131864
+        },
+        {
+          "bm25_ndcg": 0.2653202480951356,
+          "delta_ndcg": -0.15532585765994333,
+          "query": "Should the government allow illegal immigrants to become citizens?",
+          "query_id": "29",
+          "system_ndcg": 0.10999439043519225
+        },
+        {
+          "bm25_ndcg": 0.878866987753439,
+          "delta_ndcg": -0.13162283082459525,
+          "query": "Should everyone get a universal basic income?",
+          "query_id": "50",
+          "system_ndcg": 0.7472441569288437
+        },
+        {
+          "bm25_ndcg": 0.28620837609356564,
+          "delta_ndcg": -0.11574981076349422,
+          "query": "Is a college education worth it?",
+          "query_id": "6",
+          "system_ndcg": 0.17045856533007142
+        },
+        {
+          "bm25_ndcg": 0.7469936685234897,
+          "delta_ndcg": -0.1030969130360172,
+          "query": "Should bottled water be banned?",
+          "query_id": "43",
+          "system_ndcg": 0.6438967554874725
+        },
+        {
+          "bm25_ndcg": 0.3052348839397011,
+          "delta_ndcg": -0.09300851796678655,
+          "query": "Do standardized tests improve education?",
+          "query_id": "26",
+          "system_ndcg": 0.21222636597291455
+        },
+        {
+          "bm25_ndcg": 0.4548442212579179,
+          "delta_ndcg": -0.09195731092370041,
+          "query": "Should the penny stay in circulation?",
+          "query_id": "45",
+          "system_ndcg": 0.3628869103342175
+        },
+        {
+          "bm25_ndcg": 0.6235744328990729,
+          "delta_ndcg": -0.0694312219367772,
+          "query": "Should adults have the right to carry a concealed handgun?",
+          "query_id": "30",
+          "system_ndcg": 0.5541432109622957
+        },
+        {
+          "bm25_ndcg": 0.6842818064693691,
+          "delta_ndcg": -0.0341036412663831,
+          "query": "Is vaping with e-cigarettes safe?",
+          "query_id": "2",
+          "system_ndcg": 0.650178165202986
+        },
+        {
+          "bm25_ndcg": 0.7289722956499154,
+          "delta_ndcg": -0.030366350290864652,
+          "query": "Is cell phone radiation safe?",
+          "query_id": "37",
+          "system_ndcg": 0.6986059453590507
+        },
+        {
+          "bm25_ndcg": 0.45374257454118544,
+          "delta_ndcg": -0.02881656072451444,
+          "query": "Should social security be privatized?",
+          "query_id": "5",
+          "system_ndcg": 0.424926013816671
+        },
+        {
+          "bm25_ndcg": 0.02208474115146301,
+          "delta_ndcg": -0.02208474115146301,
+          "query": "Should the death penalty be allowed?",
+          "query_id": "40",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.0,
+          "query": "Should insider trading be allowed?",
+          "query_id": "3",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.6300426811446145,
+          "delta_ndcg": 0.0,
+          "query": "Should body cameras be mandatory for police?",
+          "query_id": "49",
+          "system_ndcg": 0.6300426811446145
+        },
+        {
+          "bm25_ndcg": 0.17366667134799177,
+          "delta_ndcg": 0.0062648106631800204,
+          "query": "Should the voting age be lowered?",
+          "query_id": "48",
+          "system_ndcg": 0.1799314820111718
+        }
+      ]
+    },
+    "rm3": {
+      "aggregate": {
+        "map@10": 0.16202397566646118,
+        "mrr": 0.7353741496598639,
+        "ndcg@10": 0.4111553088255709,
+        "p@10": 0.37142857142857144
+      },
+      "best": [
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.5046869481576011,
+          "query": "Should insider trading be allowed?",
+          "query_id": "3",
+          "system_ndcg": 0.5046869481576011
+        },
+        {
+          "bm25_ndcg": 0.02208474115146301,
+          "delta_ndcg": 0.47966461305630886,
+          "query": "Should the death penalty be allowed?",
+          "query_id": "40",
+          "system_ndcg": 0.5017493542077719
+        },
+        {
+          "bm25_ndcg": 0.0,
+          "delta_ndcg": 0.2984900352767555,
+          "query": "Should gay marriage be legal?",
+          "query_id": "19",
+          "system_ndcg": 0.2984900352767555
+        },
+        {
+          "bm25_ndcg": 0.1610425878239398,
+          "delta_ndcg": 0.16909506162318041,
+          "query": "Should recreational marijuana be legal?",
+          "query_id": "17",
+          "system_ndcg": 0.3301376494471202
+        },
+        {
+          "bm25_ndcg": 0.16421958630632802,
+          "delta_ndcg": 0.1506605443613029,
+          "query": "Should any vaccines be required for children?",
+          "query_id": "10",
+          "system_ndcg": 0.31488013066763093
+        },
+        {
+          "bm25_ndcg": 0.43059883389559306,
+          "delta_ndcg": 0.13592945804020995,
+          "query": "Is golf a sport?",
+          "query_id": "36",
+          "system_ndcg": 0.566528291935803
+        },
+        {
+          "bm25_ndcg": 0.41518589781241666,
+          "delta_ndcg": 0.1297967932932702,
+          "query": "Should prescription drugs be advertised directly to consumers?",
+          "query_id": "16",
+          "system_ndcg": 0.5449826911056869
+        },
+        {
+          "bm25_ndcg": 0.49848277925128087,
+          "delta_ndcg": 0.1268511148722406,
+          "query": "Should churches remain tax-exempt?",
+          "query_id": "18",
+          "system_ndcg": 0.6253338941235215
+        },
+        {
+          "bm25_ndcg": 0.17366667134799177,
+          "delta_ndcg": 0.10721482970318977,
+          "query": "Should the voting age be lowered?",
+          "query_id": "48",
+          "system_ndcg": 0.28088150105118154
+        },
+        {
+          "bm25_ndcg": 0.46969201602887334,
+          "delta_ndcg": 0.10120874293684012,
+          "query": "Is obesity a disease?",
+          "query_id": "31",
+          "system_ndcg": 0.5709007589657135
+        },
+        {
+          "bm25_ndcg": 0.2653202480951356,
+          "delta_ndcg": 0.09641352280850152,
+          "query": "Should the government allow illegal immigrants to become citizens?",
+          "query_id": "29",
+          "system_ndcg": 0.3617337709036371
+        },
+        {
+          "bm25_ndcg": 0.3882251478215035,
+          "delta_ndcg": 0.08862144087884932,
+          "query": "Should net neutrality be restored?",
+          "query_id": "46",
+          "system_ndcg": 0.47684658870035285
+        },
+        {
+          "bm25_ndcg": 0.5481351590340572,
+          "delta_ndcg": 0.08712058223479813,
+          "query": "Should performance-enhancing drugs be accepted in sports?",
+          "query_id": "11",
+          "system_ndcg": 0.6352557412688553
+        },
+        {
+          "bm25_ndcg": 0.6300426811446145,
+          "delta_ndcg": 0.08250968238618384,
+          "query": "Should body cameras be mandatory for police?",
+          "query_id": "49",
+          "system_ndcg": 0.7125523635307983
+        },
+        {
+          "bm25_ndcg": 0.35732207550796097,
+          "delta_ndcg": 0.06947384871349621,
+          "query": "Is human activity primarily responsible for global climate change?",
+          "query_id": "21",
+          "system_ndcg": 0.4267959242214572
+        },
+        {
+          "bm25_ndcg": 0.3052348839397011,
+          "delta_ndcg": 0.06661907343641443,
+          "query": "Do standardized tests improve education?",
+          "query_id": "26",
+          "system_ndcg": 0.37185395737611554
+        },
+        {
+          "bm25_ndcg": 0.45752217300248016,
+          "delta_ndcg": 0.062152478697316715,
+          "query": "Are social networking sites good for our society?",
+          "query_id": "34",
+          "system_ndcg": 0.5196746516997969
+        },
+        {
+          "bm25_ndcg": 0.7289722956499154,
+          "delta_ndcg": 0.052108857542467524,
+          "query": "Is cell phone radiation safe?",
+          "query_id": "37",
+          "system_ndcg": 0.7810811531923829
+        },
+        {
+          "bm25_ndcg": 0.30781594900020626,
+          "delta_ndcg": 0.04697528603440654,
+          "query": "Is sexual orientation determined at birth?",
+          "query_id": "14",
+          "system_ndcg": 0.3547912350346128
+        },
+        {
+          "bm25_ndcg": 0.8212189723488843,
+          "delta_ndcg": 0.041514145377371414,
+          "query": "Should teachers get tenure?",
+          "query_id": "1",
+          "system_ndcg": 0.8627331177262557
+        }
+      ],
+      "catastrophic_le_005": 10,
+      "catastrophic_le_010": 4,
+      "catastrophic_le_020": 1,
+      "delta_ndcg_vs_bm25": 0.03575976316734653,
+      "helped": 28,
+      "hurt": 19,
+      "median_delta": 0.0186396465419377,
+      "p10_delta": -0.07026253084069473,
+      "unchanged": 2,
+      "worst": [
+        {
+          "bm25_ndcg": 0.6421867266689009,
+          "delta_ndcg": -0.20483424751859086,
+          "query": "Should marijuana be a medical option?",
+          "query_id": "38",
+          "system_ndcg": 0.43735247915031
+        },
+        {
+          "bm25_ndcg": 0.503606702604699,
+          "delta_ndcg": -0.17346905315757877,
+          "query": "Should the federal minimum wage be increased?",
+          "query_id": "39",
+          "system_ndcg": 0.3301376494471202
+        },
+        {
+          "bm25_ndcg": 0.45612215163952946,
+          "delta_ndcg": -0.17344494303153501,
+          "query": "Should fighting be allowed in hockey?",
+          "query_id": "42",
+          "system_ndcg": 0.28267720860799445
+        },
+        {
+          "bm25_ndcg": 0.3819603371583235,
+          "delta_ndcg": -0.157954775643148,
+          "query": "Should felons who have completed their sentence be allowed to vote?",
+          "query_id": "7",
+          "system_ndcg": 0.2240055615151755
+        },
+        {
+          "bm25_ndcg": 0.45177142974188694,
+          "delta_ndcg": -0.07414861528507449,
+          "query": "Should student loan debt be easier to discharge in bankruptcy?",
+          "query_id": "41",
+          "system_ndcg": 0.37762281445681245
+        },
+        {
+          "bm25_ndcg": 0.878866987753439,
+          "delta_ndcg": -0.06929100972959978,
+          "query": "Should everyone get a universal basic income?",
+          "query_id": "50",
+          "system_ndcg": 0.8095759780238392
+        },
+        {
+          "bm25_ndcg": 0.39178032244695754,
+          "delta_ndcg": -0.06881149118931618,
+          "query": "Should euthanasia or physician-assisted suicide be legal?",
+          "query_id": "23",
+          "system_ndcg": 0.32296883125764136
+        },
+        {
+          "bm25_ndcg": 0.17630010660342912,
+          "delta_ndcg": -0.06625422345438906,
+          "query": "Should animals be used for scientific or commercial testing?",
+          "query_id": "15",
+          "system_ndcg": 0.11004588314904007
+        },
+        {
+          "bm25_ndcg": 0.5557236160093942,
+          "delta_ndcg": -0.06392006715347404,
+          "query": "Do electronic voting machines improve the voting process?",
+          "query_id": "32",
+          "system_ndcg": 0.4918035488559202
+        },
+        {
+          "bm25_ndcg": 0.0636207881989517,
+          "delta_ndcg": -0.0636207881989517,
+          "query": "Should prostitution be legal?",
+          "query_id": "28",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.2735872697693364,
+          "delta_ndcg": -0.03993646152623109,
+          "query": "Should students have to wear school uniforms?",
+          "query_id": "9",
+          "system_ndcg": 0.2336508082431053
+        },
+        {
+          "bm25_ndcg": 0.33802387131322337,
+          "delta_ndcg": -0.03278898737352226,
+          "query": "Do violent video games contribute to youth violence?",
+          "query_id": "35",
+          "system_ndcg": 0.3052348839397011
+        },
+        {
+          "bm25_ndcg": 0.45449827622138,
+          "delta_ndcg": -0.029572262404709004,
+          "query": "Should people become vegetarian?",
+          "query_id": "33",
+          "system_ndcg": 0.424926013816671
+        },
+        {
+          "bm25_ndcg": 0.6842818064693691,
+          "delta_ndcg": -0.029242635454573396,
+          "query": "Is vaping with e-cigarettes safe?",
+          "query_id": "2",
+          "system_ndcg": 0.6550391710147957
+        },
+        {
+          "bm25_ndcg": 0.026690072532760067,
+          "delta_ndcg": -0.026690072532760067,
+          "query": "Should birth control pills be available over the counter?",
+          "query_id": "12",
+          "system_ndcg": 0.0
+        },
+        {
+          "bm25_ndcg": 0.4789015552876929,
+          "delta_ndcg": -0.01936893218699759,
+          "query": "Can alternative energy effectively replace fossil fuels?",
+          "query_id": "13",
+          "system_ndcg": 0.4595326231006953
+        },
+        {
+          "bm25_ndcg": 0.45374257454118544,
+          "delta_ndcg": -0.016390095390875437,
+          "query": "Should social security be privatized?",
+          "query_id": "5",
+          "system_ndcg": 0.43735247915031
+        },
+        {
+          "bm25_ndcg": 0.7469936685234897,
+          "delta_ndcg": -0.0054348479980128594,
+          "query": "Should bottled water be banned?",
+          "query_id": "43",
+          "system_ndcg": 0.7415588205254768
+        },
+        {
+          "bm25_ndcg": 0.4351098955930419,
+          "delta_ndcg": -0.002791763322047225,
+          "query": "Should more gun control laws be enacted?",
+          "query_id": "27",
+          "system_ndcg": 0.4323181322709947
+        },
+        {
+          "bm25_ndcg": 0.2882482022578178,
+          "delta_ndcg": 0.0,
+          "query": "Should election day be a national holiday?",
+          "query_id": "44",
+          "system_ndcg": 0.2882482022578178
+        }
+      ]
+    }
+  }
+}
