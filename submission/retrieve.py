@@ -24,9 +24,11 @@ scorer.
         Runs once per query, after load_index() in the same process.
 """
 import os
+import shutil
+import tempfile
 from typing import List, Optional, Tuple
 
-from submission import bm25, boolean_vsm, custom_scorer
+from submission import bm25, boolean_vsm, custom_scorer, index_pack
 from submission.indexer import InvertedIndex
 
 # Analyzer + BM25 config, chosen by scripts/tune_bm25.py's 5-fold
@@ -169,29 +171,58 @@ _FUSION_DEPTH = 100
 _INDEX: Optional[InvertedIndex] = None
 
 
+# Name of the single persisted artifact build_index() leaves in index_dir.
+# The C++ v4 binary files are compressed into it (submission/index_pack.py:
+# lzma for the small metadata, gzip for the bit-packed postings) so only
+# one file, ~1.2 MB smaller on the TREC control, counts toward the
+# index-size metric.
+_PACK = index_pack.PACK_NAME
+
+
 def build_index(corpus_path: str, index_dir: str) -> None:
-    """Build the C++ inverted index and persist it to `index_dir`. Runs
-    once, in its own process, before load_index() ever runs — nothing
-    held only in memory here survives into load_index(). The corpus
-    itself is streamed directly from disk in C++ (InvertedIndex.
-    build_from_path) rather than parsed into Python objects first and
-    then copied across the pybind11 boundary — at the scale of the real
-    assignment corpus (500K+ documents), that would double memory for no
-    benefit.
+    """Build the C++ inverted index and persist it to `index_dir` as a
+    single compressed artifact (`index.pack`). Runs once, in its own
+    process, before load_index() ever runs — nothing held only in memory
+    here survives into load_index(). The corpus itself is streamed directly
+    from disk in C++ (InvertedIndex.build_from_path) rather than parsed
+    into Python objects first and then copied across the pybind11 boundary
+    — at the scale of the real assignment corpus (500K+ documents), that
+    would double memory for no benefit.
     """
     os.makedirs(index_dir, exist_ok=True)
-
     index = InvertedIndex()
     index.build_from_path(corpus_path, remove_stopwords=_ANALYZER_REMOVE_STOPWORDS, stem=_ANALYZER_STEM)
-    index.save(index_dir)
+
+    # Serialise the C++ v4 binary format to a scratch dir, then pack every
+    # file it emitted into one compressed artifact. The scratch dir is
+    # removed; only index_dir/index.pack survives (index-size metric).
+    staging = tempfile.mkdtemp(prefix="spidx_build_")
+    try:
+        index.save(staging)
+        index_pack.pack(staging, os.path.join(index_dir, _PACK))
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def load_index(index_dir: str) -> None:
     """Reconstruct the index purely from `index_dir` (fresh process, no
     memory of build_index()) and wire it into the bm25/boolean_vsm/
-    custom_scorer adapters that retrieve() uses."""
+    custom_scorer adapters that retrieve() uses. The persisted artifact is
+    `index_dir/index.pack`; it is decompressed to a scratch dir which the
+    C++ loader reads fully into RAM (nothing is mmap'd), so the scratch dir
+    is deleted immediately after. Falls back to reading `index_dir`
+    directly if it already holds the raw v4 files (older indexes / tests)."""
     global _INDEX
-    _INDEX = InvertedIndex.load(index_dir)
+    pack_path = os.path.join(index_dir, _PACK)
+    if os.path.isfile(pack_path):
+        staging = tempfile.mkdtemp(prefix="spidx_load_")
+        try:
+            index_pack.unpack(pack_path, staging)
+            _INDEX = InvertedIndex.load(staging)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+    else:
+        _INDEX = InvertedIndex.load(index_dir)
     bm25.build(_INDEX)
     boolean_vsm.build(_INDEX)
     custom_scorer.build(_INDEX)
