@@ -125,6 +125,7 @@ def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
                           p_emit_bm25: bool = False,
                           lead_upstream_w: float = 0.0, lead_q_ids=None, lead_q_idf=None,
                           lead_q_mass: float = 0.0, bmp_delta: float = 0.0,
+                          r_raw_posterior: bool = False,
                           ):
     """Shared-work combination of prf2_score + rm3_score for the shipped
     PRF2 ⊕ RM3 fusion (submission/retrieve.py). Returns
@@ -154,7 +155,8 @@ def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
         p_rank_weight, p_rank_c, p_tf_in_doc, p_weight_mode, r_feedback_docs, r_feedback_terms,
         r_lambda_orig, r_mu, r_temp, r_rank_weight, r_rank_c, r_idf_weight, r_min_support, rescore_pool,
         r_adapt_target, p_stab_demote, p_anchor_eta, p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma,
-        p_emit_bm25, lead_upstream_w, lead_q_ids or [], lead_q_idf or [], lead_q_mass, bmp_delta)
+        p_emit_bm25, lead_upstream_w, lead_q_ids or [], lead_q_idf or [], lead_q_mass, bmp_delta,
+        r_raw_posterior)
 
 
 def prf_score(query: str, k: int, k1: float = 1.2, b: float = 0.75, feedback_docs: int = 10,

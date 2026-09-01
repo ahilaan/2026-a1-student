@@ -1665,7 +1665,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
                       int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
                       double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma,
-                      const LeadUpstream* lead_upstream, double bmp_delta) {
+                      const LeadUpstream* lead_upstream, double bmp_delta, bool r_raw_posterior) {
     using Ranking = std::vector<std::pair<std::string, double>>;
     // FINAL_PRF2_ROBUSTNESS_PASS result-side regularizers. P1 (cap) and P3
     // (coverage) both need each pooled doc's PRF2 score split into an
@@ -1716,7 +1716,16 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
 
     // ---- rm3 feedback-doc posterior P(d|q) over its F_r docs ----
     std::vector<double> pdq(F_r);
-    if (r_rank_weight) {
+    if (r_raw_posterior && F_r > 0) {
+        // ADITYA_RECONSTRUCTION Phase 4: Aditya weights feedback docs by
+        // w_i = max(s_i,0) / Σ_j max(s_j,0) -- the raw (title-aware)
+        // first-pass score, NOT a softmax. Tested on the title-aware first
+        // pass so the score distribution has his structural ingredients.
+        double s = 0.0;
+        for (int i = 0; i < F_r; ++i) { pdq[i] = std::max(0.0, initial[i].second); s += pdq[i]; }
+        if (s > 1e-12) { for (int i = 0; i < F_r; ++i) pdq[i] /= s; }
+        else { for (int i = 0; i < F_r; ++i) pdq[i] = 1.0 / F_r; }
+    } else if (r_rank_weight) {
         double s = 0.0;
         for (int i = 0; i < F_r; ++i) { pdq[i] = 1.0 / (r_rank_c + i + 1.0); s += pdq[i]; }
         for (int i = 0; i < F_r; ++i) pdq[i] /= s;

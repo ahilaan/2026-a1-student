@@ -359,8 +359,38 @@ C++: `prf2_rm3_fusion_score` gains `double bmp_delta` → threaded only into
 the `feedback_set` call (the `plus_delta` plumbing already exists from the
 forensics commit; δ==0 is bit-identical).
 
-### Results
-_(pending Phase 2)_
+### Results — Δ nDCG@10 vs B0 (ref candidate = P2_rsqrt2, eqavg 0.4211)
+
+| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg | MAP_eq | cat20 | Ad-dist |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **P2_rsqrt2** | +0.0022 | +0.0119 | −0.0129 | +0.0058 | +0.0012 | +0.0004 | +0.0056 | +0.0096 | −0.0016 | **0.4211** | 0.2057 | 33 | 0.0588 |
+| P3 δ=0.25 | −0.0107 | +0.0113 | −0.0156 | +0.0033 | +0.0010 | −0.0029 | +0.0055 | +0.0089 | −0.0066 | 0.4179 | 0.2047 | 58 | 0.0734 |
+| P3 δ=0.5 | −0.0130 | +0.0138 | −0.0146 | +0.0007 | −0.0005 | −0.0021 | +0.0049 | +0.0098 | −0.0099 | 0.4175 | 0.2046 | 64 | 0.0809 |
+| P3 δ=1.0 | **−0.0293** | +0.0119 | −0.0139 | +0.0010 | +0.0002 | −0.0032 | +0.0039 | **+0.0128** | −0.0024 | 0.4149 | 0.2042 | 70 | 0.0826 |
+| P3 δ=0.5 (no tf) | −0.0150 | +0.0116 | −0.0123 | +0.0025 | +0.0003 | −0.0021 | +0.0037 | +0.0090 | −0.0086 | 0.4174 | 0.2049 | 58 | 0.0788 |
+| P3 δ=0.5 + u1.0 | −0.0146 | +0.0067 | −0.0109 | +0.0025 | +0.0010 | −0.0019 | +0.0049 | +0.0081 | −0.0054 | 0.4173 | 0.2049 | 62 | 0.0728 |
+| P3 δ=0.5 + u2.0 | −0.0062 | +0.0061 | −0.0140 | +0.0017 | −0.0009 | −0.0017 | +0.0048 | +0.0115 | −0.0030 | 0.4176 | 0.2045 | 60 | 0.0579 |
+| P3 δ=1.0 + u1.0 | −0.0271 | +0.0071 | −0.0162 | +0.0017 | −0.0012 | −0.0033 | +0.0039 | **+0.0133** | +0.0001 | 0.4140 | 0.2033 | 71 | 0.0726 |
+
+**MEASURED FACT — BM25+ on the feedback-selection first pass is monotone
+net-negative, and the upstream-title pairing does NOT rescue it.**
+- Every δ has eqavg below B0 (0.4191) and far below P2_rsqrt2 (0.4211):
+  0.4140–0.4179.
+- **TREC collapses** −0.011 / −0.013 / −0.029 at δ = 0.25/0.5/1.0 —
+  identical shape to the earlier forensics "Phase D"; the title pairing
+  (the brief's hypothesis) changes nothing.
+- **cat20 explodes 33 → 58–71.** ArguAna −0.002…−0.003, NFCorpus ~flat.
+- Only Cranfield (+0.003…+0.005 at δ≥0.5) and Touché (marginal) gain —
+  both smaller than P2_rsqrt2 already delivers, at a ruinous TREC cost.
+
+**INFERENCE.** The flat length-independent floor BM25+ adds pulls short
+title-keyword docs into the pseudo-relevant pool at the expense of
+TREC-COVID's dense long biomedical docs. Our Okapi-BM25 + softmax-RM3
+feedback machinery is tuned around a score *shape* BM25+ breaks; Aditya's
+pipeline is co-designed around BM25+ (and raw weighting) so it does not
+see this cost.
+
+**PHASE 3 VERDICT: BM25+ rejected, permanently (per the brief).**
 
 ## PHASE 4 — raw vs softmax feedback weighting after the correct first pass
 

@@ -221,6 +221,10 @@ _LEAD_UPSTREAM_W = 0.0
 # final RM3/PRF2 expansion rescore stays plain BM25). 0 = off.
 _BMP_DELTA = 0.0
 
+# --- PHASE 4: RM3 feedback-doc posterior = normalised raw first-pass score
+# (Aditya's w_i = s_i/Σs_j) instead of softmax(s_i/temp). False = frozen.
+_RM3_RAW_POSTERIOR = False
+
 _INDEX: Optional[InvertedIndex] = None
 _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled/absent
 _LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for the upstream bonus)
@@ -476,7 +480,7 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         p_emit_bm25=True,
         lead_upstream_w=_LEAD_UPSTREAM_W if up_ids else 0.0,
         lead_q_ids=up_ids, lead_q_idf=up_idf, lead_q_mass=qmass,
-        bmp_delta=_BMP_DELTA,
+        bmp_delta=_BMP_DELTA, r_raw_posterior=_RM3_RAW_POSTERIOR,
     )
     if not prf_ranked and not rm3_ranked:
         return bm25_ranked[:k]

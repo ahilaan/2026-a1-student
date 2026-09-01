@@ -398,7 +398,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       int rescore_pool, int r_adapt_target = 0, double p_stab_demote = 1.0,
                       double p_anchor_eta = 0.0, double p_exp_cap_rho = 0.0, double p_bm25_reg_beta = 0.0,
                       double p_cov_gamma = 0.0, const LeadUpstream* lead_upstream = nullptr,
-                      double bmp_delta = 0.0);
+                      double bmp_delta = 0.0, bool r_raw_posterior = false);
 // bmp_delta > 0 (ADITYA_RECONSTRUCTION Phase 3): BM25+ (Lv&Zhai) flat
 // `delta * idf` lower bound on every matched term, applied ONLY to the
 // first-pass BM25 that feeds feedback selection (feedback_set) -- the BM25
