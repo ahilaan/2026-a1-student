@@ -255,15 +255,27 @@ _LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}; from LEADI4 or a r
 _LEAD_TF_G = None         # resolved g callable (set from _LEAD_TF_MODE at load, or injected)
 _LEAD_CPP_READY = False   # systems Phase 4: final bonus runs in C++ (Index.lead_bonuses)
 
-# --- SELECTIVE-GATING follow-up (LEAD_SELECTIVE_GATING_LOG.md). A query-level
-# gate: apply the lead bonuses only when the fused HEAD is already lead-dense
-# (>= _LEAD_GATE_T of the pre-bonus fused top-10 have a lead-window match).
-# The forensic finding is that a diffuse / absent lead signal in the pool
-# means the bonus is only perturbing fusion noise -- most of LEADI5's SciFact
-# blemish comes from those queries. LODO-validated (leave-one-dataset-out over
-# BEIR-7, threshold fold-invariant at 0.4). None = OFF, byte-identical to the
-# frozen LEADI5 ranking (`9cf557b7`); "hit10" = gate on.
-_LEAD_GATE_MODE = None
+# --- SELECTIVE-GATING gate (LEAD_SELECTIVE_GATING_LOG.md +
+# LEADI5_GATE_FINAL_CALIBRATION.md). A query-level gate: apply the LEADI5
+# lead bonuses to a query only when the fused HEAD is already lead-dense --
+# >= _LEAD_GATE_T of the pre-bonus fused top-10 contain a lead-window
+# query-term hit -- else drop every lead bonus for that query (revert to B0
+# fusion). Forensics: a diffuse / absent lead signal in the pool means the
+# bonus is only perturbing fusion noise, and most of LEADI5's SciFact
+# blemish comes from those queries.
+#
+# Calibrated: {0.3, 0.4, 0.5} is a monotone positive plateau (eqavg nDCG
+# +0.0001/+0.0006/+0.0011, catastrophic 109/106/102, TREC+Touche+Cranfield
+# +CACM never regress); LODO ΔL5 +0.0005; qhit10 is the only LODO-stable
+# depth (qhit5 ~0, qhit20 negative OOF); the soft ramp is inert (rejected).
+# vs ungated LEADI5: dev nDCG 0.74310 -> 0.7439, SciFact -0.0129 -> -0.0103
+# vs B0, catastrophic 33 -> 30 (9-coll), every other gain kept; 0 index
+# bytes, ~0.08 ms/query, deterministic. See the checklist in the log.
+#
+# _LEAD_GATE_MODE = None reproduces the frozen LEADI5 ranking `9cf557b7`
+# BYTE-FOR-BYTE (verified: dev hash + 95 tests). "hit10" = gate enabled
+# (branch student-aditya-gated / tag leadi5-gated-frozen).
+_LEAD_GATE_MODE = "hit10"
 _LEAD_GATE_T = 0.4
 
 
