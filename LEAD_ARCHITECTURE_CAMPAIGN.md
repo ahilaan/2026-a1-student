@@ -1,11 +1,11 @@
-# Aditya reconstruction — final campaign
+# lead-architecture study — final campaign
 
-**Started 2026-09-02.** Goal: faithfully test the parts of Aditya's
+**Started 2026-09-02.** Goal: faithfully test the parts of the top public entry's
 architecture we have **not** yet reproduced — above all the *upstream
 title → feedback* interaction. No hidden submissions during this
 campaign. No generic retrieval research. One variable at a time.
 
-Branch: `student-aditya-recon` (from `leadi3-frozen` = `student-aditya-leadbonus` HEAD `4acbf9e`).
+Branch: `student-lead-arch` (from `leadi3-frozen` = `student-lead-bonus` HEAD `4acbf9e`).
 
 ---
 
@@ -36,19 +36,19 @@ Cross-dataset (real `retrieve()`, nDCG@10):
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | B0        | 0.7409 | 0.4509 | 0.3012 | 0.4796 | 0.3496 | 0.1535 | 0.6775 | 0.2301 | 0.3310 |
 | LEADI3    | 0.7422 | 0.4604 | 0.3108 | 0.4768 | 0.3502 | 0.1576 | 0.6648 | 0.2347 | 0.3330 |
-| Aditya    | 0.7438 | 0.4533 | 0.3322 | 0.4942 | 0.3425 | 0.1555 | —      | —      | —      |
+| the top public entry    | 0.7438 | 0.4533 | 0.3322 | 0.4942 | 0.3425 | 0.1555 | —      | —      | —      |
 | Δ LEADI3−B0 | +0.0013 | +0.0095 | +0.0095 | −0.0028 | +0.0006 | +0.0042 | −0.0127 | +0.0046 | +0.0020 |
 
 TREC-COVID dev MAP@10: B0 0.019517 → LEADI3 0.019652.
 
-At/above Aditya on TREC, Touché, SCIDOCS. Open gaps: Cranfield −0.021,
+At/above the top public entry on TREC, Touché, SCIDOCS. Open gaps: Cranfield −0.021,
 CACM −0.017 (diagnostics, **not** the objective).
 
-### best reconstructed-Aditya candidate — TBD (this campaign)
+### best reconstructed lead-arch candidate — TBD (this campaign)
 
 ---
 
-## Aditya's revealed architecture (facts)
+## the top public entry's revealed architecture (facts)
 
 - **Analyzer**: lowercase, split non-alphanumeric, Porter, English stopwords,
   question words (what/how/which/who) also stopped.
@@ -83,14 +83,14 @@ MEASURED FACT / INFERENCE / HYPOTHESIS kept distinct.
 
 ## PHASE 1 — move the existing lead signal upstream
 
-**HYPOTHESIS.** Aditya's title bonus rides the *first pass*, so it changes
+**HYPOTHESIS.** the top public entry's title bonus rides the *first pass*, so it changes
 which docs are pseudo-relevant and therefore the whole RM3/PRF2 feedback
 pipeline. Applying our existing (identical) IDF lead-coverage term to the
 first-pass BM25 score — before feedback-doc selection — will help more, or
 differently, than applying it only to the final fused score. Especially
 on Cranfield/CACM.
 
-**BASE**: `student-aditya-recon` from `leadi3-frozen`.
+**BASE**: `student-lead-arch` from `leadi3-frozen`.
 
 **ONLY VARIABLE**: where `w · coverage(d,q)` is added —
 `_LEAD_UPSTREAM_W` (first-pass BM25 score, feeding feedback selection +
@@ -137,7 +137,7 @@ reject and keep final-only LEADI3.
 
 ### Results
 
-Harness: `scripts/quality/aditya_recon.py` — real production `retrieve()`,
+Harness: `scripts/quality/lead_recon.py` — real production `retrieve()`,
 index reloaded per config, 9 collections (quora has no LEADI3 lead.bin →
 inert, run only on finalists). `eqavg` = mean nDCG@10 over the 7 BEIR
 collections (TREC/Touché/SciFact/FiQA/NFCorpus/ArguAna/SCIDOCS); `proxy`
@@ -162,7 +162,7 @@ doc a few ranks" to "near-dominating for a full-coverage doc".
 | P1-B u4.0 | +0.0044 | **−0.0132** | −0.0030 | +0.0004 | 0.0 | −0.0002 | +0.0021 | +0.0031 | +0.0021 | −0.0012 | −0.0022 | 19 |
 | P1-B u8.0 | −0.0086 | −0.0091 | −0.0078 | +0.0023 | +0.0012 | +0.0005 | +0.0021 | **+0.0078** | −0.0013 | −0.0025 | −0.0037 | 27 |
 
-fingerprint dist to Aditya: B0 0.0600, P1-A **0.0574**, every P1-B
+fingerprint dist to the top public entry: B0 0.0600, P1-A **0.0574**, every P1-B
 0.064–0.073.
 
 **MEASURED FACT — P1-B (upstream-only) is a net negative at every weight.**
@@ -182,14 +182,14 @@ into the pseudo-relevant pool at the expense of genuine body-relevant
 docs. Touché — where PRF/RM3 expansion does the most work — is hit
 hardest. P1-A works precisely *because* it is a gentle final nudge that
 leaves B0's tuned feedback pipeline untouched. This does **not** by itself
-settle Phases 3–4: Aditya's first pass is BM25+ **and** raw-score feedback
+settle Phases 3–4: the top public entry's first pass is BM25+ **and** raw-score feedback
 weighting, a differently-shaped distribution; the isolated test here is
 title-upstream into *our* pipeline, not his.
 
 **P1-C — upstream + final** (`_LEAD_UPSTREAM_W=w`, `_LEAD_BONUS=0.003`),
 Δ nDCG@10 vs B0 (9 collections, quora omitted):
 
-| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg(B0=.4191) | cat20 | Aditya-dist |
+| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg(B0=.4191) | cat20 | the top public entry-dist |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | **P1-A** | +0.0013 | **+0.0095** | −0.0127 | +0.0046 | +0.0020 | +0.0006 | +0.0042 | +0.0095 | −0.0028 | **0.4204** | 31 | 0.0574 |
 | P1-C u0.5+f | −0.0026 | +0.0078 | −0.0123 | +0.0045 | +0.0012 | +0.0006 | +0.0039 | +0.0096 | −0.0037 | 0.4195 | 32 | 0.0601 |
@@ -203,13 +203,13 @@ component **consistently erodes the Touché gain** (P1-A +0.0095 →
 +0.0078 / +0.0030 / +0.0002 as w grows) — the same mechanism as P1-B.
 
 **INFERENCE, worth carrying forward.** `u1.0+f` is the closest any
-system has come to Aditya's public fingerprint (0.0518 vs P1-A 0.0574,
+system has come to the top public entry's public fingerprint (0.0518 vs P1-A 0.0574,
 B0 0.0600) — Touché 0.4539 (his 0.4533) and Cranfield 0.3136 (closes
 40% of the gap). `u2.0+f` gives TREC +0.0068 with Cranfield +0.0114. So
-the upstream title signal genuinely pulls our ranker toward Aditya's
+the upstream title signal genuinely pulls our ranker toward the top public entry's
 *classic-collection* behaviour — it just costs Touché **in our
 BM25/softmax-RM3 pipeline**. This is exactly the Phase 3/4 hypothesis:
-Aditya's first pass (BM25+ **and** raw-score `w_i = s_i/Σs_j` feedback
+the top public entry's first pass (BM25+ **and** raw-score `w_i = s_i/Σs_j` feedback
 weighting) is differently shaped and may absorb the upstream title signal
 without the Touché cost.
 
@@ -219,7 +219,7 @@ without the Touché cost.
   net negative in B0's pipeline, alone and combined.
 - **Research decision: proceed to Phases 2–4.** Phase 1 shows the
   upstream title→feedback interaction is *real and large*, and moves us
-  toward Aditya's fingerprint; the open question is whether BM25+ /
+  toward the top public entry's fingerprint; the open question is whether BM25+ /
   raw-weighting change its sign. The infra (`LeadUpstream`,
   `set_lead_terms`, `_LEAD_UPSTREAM_W`) carries into Phases 3–4.
 - Immutable references unchanged: B0, LEADI3 (`leadi3-frozen`),
@@ -229,7 +229,7 @@ without the Touché cost.
 
 ## PHASE 2 — true 2-bit title TF
 
-**HYPOTHESIS.** Aditya stores title *tf* (2-bit), not just membership.
+**HYPOTHESIS.** the top public entry stores title *tf* (2-bit), not just membership.
 Weighting each lead term's contribution to the (final-position, where it
 works) bonus by its saturated first-12-token tf — `min(tf, 3)` — instead
 of a flat 1 may sharpen the signal (a query term that is genuinely the
@@ -265,7 +265,7 @@ research hooks; `g(1)==1` so tf==1 docs are byte-identical to LEADI3.
 **MEASURED FACT — saturated title-tf with a GENTLE sub-linear weighting
 is a small real gain over membership; a strong weighting is a loss.**
 - `g=√(min(tf,3))` at the same `_LEAD_BONUS=0.003`: eqavg 0.4211 (+0.0007
-  over P1-A, +0.0020 over B0), Touché **0.4633 — above Aditya's 0.4533**,
+  over P1-A, +0.0020 over B0), Touché **0.4633 — above the top public entry's 0.4533**,
   FiQA best, CACM regression halved (−0.0016 vs −0.0028), MAP_eq back to
   B0 (0.2057 vs P1-A 0.2052), cat20 33 ≈ P1-A.
 - `g=x` (linear) *hurts* Touché (−0.0041) — over-weights generic repeats.
@@ -296,7 +296,7 @@ gain survives, persist a 2-bit tf per lead term (LEADI4).
   eqavg 0.4206–0.4211 at `_LEAD_BONUS = 0.003` — a **+0.0006…+0.0007 over
   P1-A / +0.0015…+0.0020 over B0** gain, with **MAP restored to B0's
   0.2057** (P1-A 0.2052), CACM regression cut to −0.0016 (P1-A −0.0028),
-  Touché ≥ Aditya, FiQA/SCIDOCS up, cat20 ≈ P1-A, SciFact unchanged.
+  Touché ≥ the top public entry, FiQA/SCIDOCS up, cat20 ≈ P1-A, SciFact unchanged.
 - **`min(2)^½` is tied for best** — i.e. the useful signal is the 1-bit
   "does this lead term repeat in the first 12 tokens", not tf=2-vs-3.
 - Linear `g=x` and `b≥0.0035` over-weight repeats and lose Touché.
@@ -327,9 +327,9 @@ build          10.7 s   query median 3.0 ms   p95 4.5 ms
 Persisted LEADI4 == research-injected tf: **byte-identical nDCG/MAP on all
 9 collections** (`p2persist`), so the sweep numbers transfer.
 
-**New best offline candidate: `student-aditya-recon` `_LEAD_BONUS=0.003,
+**New best offline candidate: `student-lead-arch` `_LEAD_BONUS=0.003,
 _LEAD_TF_MODE=repeat_sqrt2`** — eqavg 0.4211 (+0.0020 vs B0, +0.0007 vs
-LEADI3), MAP_eq 0.2057 (= B0, > LEADI3), Touché 0.4628 (> Aditya), CACM
+LEADI3), MAP_eq 0.2057 (= B0, > LEADI3), Touché 0.4628 (> the top public entry), CACM
 regression halved, cat20 33. The gain is small; p95 latency 4.5 ms is
 close to the ~4 ms preference (watch it). Immutable refs: B0,
 `leadi3-frozen`, **best-new = recon HEAD `266fa87`**.
@@ -339,12 +339,12 @@ close to the ~4 ms preference (watch it). Immutable refs: B0,
 ## PHASE 3 — BM25+ + upstream title as the first pass feeding feedback
 
 **HYPOTHESIS.** P1 showed title-upstream costs Touché *in B0's plain-Okapi
-first pass*. Aditya's first pass is **BM25+** (flat `δ·idf` lower bound
+first pass*. the top public entry's first pass is **BM25+** (flat `δ·idf` lower bound
 per matched term). BM25+ lifts short/tail docs; combined with the
 upstream title bonus it may seat a better feedback set (title-relevant
 *and* not length-penalised) and remove the Touché cost.
 
-**BASE**: `student-aditya-recon`. **ONLY VARIABLE**: `bmp_delta` on the
+**BASE**: `student-lead-arch`. **ONLY VARIABLE**: `bmp_delta` on the
 first-pass BM25 that feeds feedback selection (`feedback_set` only — the
 final RM3/PRF2 expansion rescore stays plain BM25), δ ∈ {0.25, 0.5, 1.0},
 crossed with the least-bad P1 upstream weights (u1.0, u2.0) and the P1-A
@@ -386,7 +386,7 @@ net-negative, and the upstream-title pairing does NOT rescue it.**
 **INFERENCE.** The flat length-independent floor BM25+ adds pulls short
 title-keyword docs into the pseudo-relevant pool at the expense of
 TREC-COVID's dense long biomedical docs. Our Okapi-BM25 + softmax-RM3
-feedback machinery is tuned around a score *shape* BM25+ breaks; Aditya's
+feedback machinery is tuned around a score *shape* BM25+ breaks; the top public entry's
 pipeline is co-designed around BM25+ (and raw weighting) so it does not
 see this cost.
 
@@ -394,11 +394,11 @@ see this cost.
 
 ## PHASE 4 — raw vs softmax feedback weighting after the correct first pass
 
-**HYPOTHESIS (the campaign's core).** Aditya weights feedback docs by
+**HYPOTHESIS (the campaign's core).** the reference system weights feedback docs by
 `w_i = s_i / Σ_j s_j` (raw first-pass score), NOT softmax. Earlier tests
 of raw weighting were on an *incomplete* first pass; the only allowed
 retest is on the best Phase-3 first pass (BM25(+) + upstream title). Raw
-weighting may only behave when the score distribution has Aditya's
+weighting may only behave when the score distribution has the top public entry's
 ingredients.
 
 **BASE**: best Phase 3 config. **ONLY VARIABLE**: RM3 feedback-doc
@@ -407,11 +407,11 @@ posterior — current softmax `exp((s_i-s_max)/temp)` vs
 everything. (`r_rank_weight` already switches the posterior; add a raw
 mode, or reuse `rm3_lab posterior_mode 3` semantics inside the fusion.)
 
-**BASE**: `student-aditya-recon`. **ONLY VARIABLE**: RM3 feedback-doc
+**BASE**: `student-lead-arch`. **ONLY VARIABLE**: RM3 feedback-doc
 posterior — softmax `exp((s_i−s_max)/temp)` (frozen) vs raw
 `max(s_i,0)/Σ max(s_j,0)` (`_RM3_RAW_POSTERIOR`). **HELD CONSTANT**: F, M,
 λ, μ, δ, upstream w, the P2 tf bonus, everything. Crossed with the P1/P3
-"Aditya ingredients" (upstream title u∈{0,1,2}, δ∈{0,0.5}) so raw
+"the top public entry ingredients" (upstream title u∈{0,1,2}, δ∈{0,0.5}) so raw
 weighting is tested where the score distribution has his structure.
 
 ### Results — Δ nDCG@10 vs B0 (ref candidate = P2_rsqrt2)
@@ -437,12 +437,12 @@ the title-aware first pass, fails.**
 - SciFact −0.017…−0.019 (worse than P2's −0.013).
 - The one upside — `raw + δ.5` Touché **0.4730 (+0.0221)**, the highest
   Touché of anything tested — comes with cat20 185 and eqavg 0.4132.
-- **Aditya fingerprint distance 0.095–0.124 — 2× *worse* than B0's
+- **the top public entry fingerprint distance 0.095–0.124 — 2× *worse* than B0's
   0.060.** Raw weighting moves us AWAY from his public numbers, not
   toward them.
 
 **INFERENCE (confirms the corrected v2 forensics, now on the fullest
-reconstruction).** `w_i = s_i/Σ_j s_j` works *for Aditya* because his
+reconstruction).** `w_i = s_i/Σ_j s_j` works *for the top public entry* because his
 pipeline (BM25+ first pass, top-250 local rerank, full second pass) is
 built end-to-end around it. Our BM25/softmax-RM3 feedback model is tuned
 around softmax; raw weighting breaks it regardless of what upstream
@@ -450,7 +450,7 @@ ingredients (BM25+, title) we add.
 
 **PHASE 4 VERDICT: raw feedback-doc weighting rejected, decisively.**
 
-## PHASE 5 — Aditya-style score-level BM25/RM3 mixing
+## PHASE 5 — the top public entry-style score-level BM25/RM3 mixing
 
 **GATE (from the brief): "Only if Phases 1–4 produce a credible
 title-aware first-pass system."**
@@ -468,13 +468,13 @@ the brief forbids. B0's RRF stays.
 
 ## PHASE 6 — analyzer delta (query stopwords)
 
-**MEASURED FACT: no-op.** Aditya stops question words
+**MEASURED FACT: no-op.** the top public entry stops question words
 (what/how/which/who). Our analyzer's NLTK-style stopword list
 (`submission/cpp/analyzer.cpp` `stopword_set()`) **already contains**
 `what, when, where, which, while, who, whom, why, how` — and
 `remove_stopwords=True` is applied identically on the index and query
 side. So this analyzer delta is already present in B0; **0 evaluation
-queries would change.** The only remaining analyzer difference (Aditya
+queries would change.** The only remaining analyzer difference (the top public entry
 retains single letters and the token `don`; we drop single letters) is
 untested — no signal it would help, and the brief bars a corpus rebuild
 without a proven ranking hypothesis.
@@ -487,14 +487,14 @@ without a proven ranking hypothesis.
 
 | phase | mechanism | verdict |
 |---|---|---|
-| 1 | lead signal **upstream** (into feedback-doc selection) | **net negative** — erodes the Touché gain; alone and combined with the final bonus. Moves toward Aditya's *fingerprint* but not his *quality*. |
+| 1 | lead signal **upstream** (into feedback-doc selection) | **net negative** — erodes the Touché gain; alone and combined with the final bonus. Moves toward the top public entry's *fingerprint* but not his *quality*. |
 | 2 | **title tf** (√-damped, final position) | **small win** — the only genuine improvement. `repeat_sqrt2` → LEADI4. |
 | 3 | **BM25+** on the feedback first pass | **net negative, monotone** — TREC −0.011…−0.029, cat20 33→70. Title pairing does not rescue it. Rejected permanently. |
 | 4 | **raw feedback weighting** `w_i = s_i/Σs_j` (the core hypothesis) | **net negative, decisive** — eqavg −0.007, ArguAna −0.034, cat20 33→180. Rejected. |
 | 5 | score-level BM25/RM3 mixing | **not run** — gate (a credible title-aware first pass) not met. |
 | 6 | query stopwords (what/how/which/who) | **no-op** — already in B0's analyzer. |
 
-**One-line finding.** Every Aditya architecture element we had not
+**One-line finding.** Every the top public entry architecture element we had not
 reproduced — upstream title, BM25+, raw feedback weighting — **hurts our
 BM25 / PRF2 / softmax-RM3 pipeline**, in isolation and in every
 combination, because his pipeline is co-designed around all three at once
@@ -502,7 +502,7 @@ and ours is tuned around Okapi + softmax. The title *signal* itself
 (final-position IDF lead-coverage) is real, and Phase 2's saturated-tf
 sharpens it by ~+0.0007 equal-domain nDCG. **LEADI3/LEADI4 is the
 ceiling for this engine.** The Cranfield/CACM fingerprint gaps
-(§Objective) are a property of Aditya's whole stack, not a single
+(§Objective) are a property of the top public entry's whole stack, not a single
 transplantable component.
 
 ## Final cross-dataset comparison (real `retrieve()`, nDCG@10)
@@ -512,7 +512,7 @@ transplantable component.
 | **B0** | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.3012 | 0.4796 | 0.4191 | 0.2057 | 0.019517 |
 | **LEADI3** (leadi3-frozen) | 0.7422 | 0.4604 | 0.6648 | 0.2347 | 0.3330 | 0.3502 | 0.1576 | 0.3108 | 0.4768 | 0.4204 | 0.2052 | 0.019652 |
 | **LEADI4** rsqrt2 (recon) | 0.7431 | 0.4628 | 0.6646 | 0.2359 | 0.3322 | 0.3499 | 0.1590 | 0.3108 | 0.4780 | **0.4211** | **0.2057** | **0.019685** |
-| Aditya (public) | 0.7438 | 0.4533 | — | — | — | 0.3425 | 0.1555 | 0.3322 | 0.4942 | — | — | — |
+| the top public entry (public) | 0.7438 | 0.4533 | — | — | — | 0.3425 | 0.1555 | 0.3322 | 0.4942 | — | — | — |
 
 ## Costs (clean-room, TREC-COVID)
 
@@ -523,7 +523,7 @@ transplantable component.
 | LEADI4 | 0.74310 | 16,492,122 (+5.34%) | ~11–13 s | 3.0 ms | **4.1 ms** | `..._leadi4_probe.zip` | 9cf557b7 |
 
 Est. hidden index: B0 10.44 MB → LEADI3 ~10.93 → LEADI4 ~10.99 (both
-~1.3 MB **smaller** than Aditya's 12.25). Size-score cost vs B0: LEADI3
+~1.3 MB **smaller** than the top public entry's 12.25). Size-score cost vs B0: LEADI3
 ≈ −0.0019, LEADI4 ≈ −0.0022.
 
 ## FINAL RECOMMENDATION — the single remaining hidden probe
@@ -538,7 +538,7 @@ Ranked:
 1. **LEADI4 `repeat_sqrt2` (recon HEAD `580b30e`, `2023CS10076_leadi4_probe.zip`)**
    — best measured quality on every axis that matters: dev nDCG 0.74310
    (+0.00225 vs B0), dev MAP 0.019685 (+0.000168), Touché 0.4628 (**above
-   Aditya**, and Touché is the canon's closest structural proxy for the
+   the top public entry**, and Touché is the canon's closest structural proxy for the
    hidden set), equal-domain MAP **restored to B0** (LEADI3 has a −0.0005
    regression there), CACM regression halved. Cost: +5.34% index (vs
    +4.74%), p95 4.1 ms (vs 3.7 — marginally over the ~4 ms preference,
@@ -555,7 +555,7 @@ LEADI3 on quality (all 9 collections' aggregate, MAP, Touché) and the
 extra +0.6% index / +0.4 ms p95 are within the noise of the size/
 efficiency components. If the p95 > 4 ms is judged disqualifying, fall
 back to **LEADI3** (also a clean +EV probe over B0). Either way, the
-campaign's structural conclusion stands: nothing else in Aditya's
+campaign's structural conclusion stands: nothing else in the top public entry's
 architecture transfers to this engine.
 
 ## Immutable references (unchanged)
@@ -563,7 +563,7 @@ architecture transfers to this engine.
 ```
 B0        student-competition           hidden 0.2128 / 0.1180 / 10.44 MB   DO NOT MODIFY
 LEADI3    tag leadi3-frozen (4acbf9e)   hash 9a9e872a   probe ..._leadD_probe.zip
-LEADI4    student-aditya-recon HEAD     hash 9cf557b7   probe ..._leadi4_probe.zip
+LEADI4    student-lead-arch HEAD     hash 9cf557b7   probe ..._leadi4_probe.zip
 ```
 
 No hidden submission was made during this campaign.

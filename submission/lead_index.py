@@ -1,8 +1,9 @@
-"""Per-document lead/title term set (B0_TO_ADITYA_RM3_FORENSICS.md option 1,
+"""Per-document lead/title term set (B0_LEAD_BONUS_FORENSICS.md option 1,
 COL7364_FINAL_CANONICAL_STATE §19 storage pass).
 
-Aditya's first pass adds an additive bonus for query terms occurring near
-the start of a document ("title tf using the first ~12 tokens"). Our
+A lead/title-position heuristic adds an additive bonus for query terms
+occurring near the start of a document ("title tf using the first ~12
+tokens"). Our
 compact bag-of-words index keeps no token order, so build_index() records,
 per document, the numeric ids of the (highest-IDF, capped at `_LEAD_TOPK`)
 analysed terms in its first `window` tokens, and retrieve() adds an
@@ -38,7 +39,7 @@ On-disk (raw -- index_pack.py LZMA-compresses it):
 
 LEADI4 decodes to the exact same membership sets as LEADI3 (the tf bytes
 are additive), so the ranking hash is unchanged unless retrieve() opts in
-to the tf weighting (_LEAD_TF_MODE). ADITYA_RECONSTRUCTION Phase 2.
+to the tf weighting (_LEAD_TF_MODE). lead-architecture campaign Phase 2.
 """
 from __future__ import annotations
 

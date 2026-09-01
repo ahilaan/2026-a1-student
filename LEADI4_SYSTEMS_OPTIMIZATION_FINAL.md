@@ -6,7 +6,7 @@ smaller index. **Non-negotiable:** `ranking_sha256 =
 collection metrics identical, deterministic, clean-room, all tests. No
 quality / semantics / parameter changes.
 
-Branch: `student-aditya-recon-sys` (from tag `leadi4-frozen` = `ff6b4b7`).
+Branch: `student-lead-systems` (from tag `leadi4-frozen` = `ff6b4b7`).
 
 ---
 
@@ -189,7 +189,7 @@ closed at LEADI5-optimized.
 
 ## PHASE 7 — canonical systems benchmark
 
-**Optimized candidate:** tag `leadi5-systems-frozen` (= `student-aditya-recon-sys`
+**Optimized candidate:** tag `leadi5-systems-frozen` (= `student-lead-systems`
 HEAD), `_LEAD_BONUS=0.003 _LEAD_TF_MODE=repeat_sqrt2` (LEADI5). The commit SHA
 is intentionally not pinned here — it moves whenever this file is re-committed;
 the tag and the ranking hash `9cf557b7` are the stable identifiers. Probe zip
@@ -228,9 +228,9 @@ LEADI5 optimized is the **exact same ranking** as `leadi4-frozen`
 (hash `9cf557b7`, every dev + 9-collection metric identical), so all the
 quality economics from the reconstruction campaign carry unchanged:
 vs B0 — dev nDCG@10 **+0.00225**, MAP@10 **+0.000168**, equal-domain
-nDCG **+0.0007**, Touché **+0.0119** (above Aditya), CACM regression
+nDCG **+0.0007**, Touché **+0.0119** (above the top public entry), CACM regression
 halved; the sole loss SciFact **−0.013**. Estimated hidden index
-**~10.98 MB** (+0.55 vs B0; still ~1.3 MB **smaller** than Aditya's
+**~10.98 MB** (+0.55 vs B0; still ~1.3 MB **smaller** than the top public entry's
 12.25). Size-score cost ≈ **−0.0022** total.
 
 The systems pass removes the frozen LEADI4's efficiency penalty:
@@ -264,7 +264,7 @@ Python, not add fragility).
 (`col764_a1/tmp2/2023CS10076_leadi5_probe.zip`, hash `9cf557b7`).
 
 It is the reconstruction campaign's best ranking (dev nDCG 0.74310,
-+0.00225 over B0; MAP restored; Touché above Aditya; equal-domain
++0.00225 over B0; MAP restored; Touché above the top public entry; equal-domain
 +0.0007 over B0) **with the systems cost of that ranking now minimised**:
 +5.21% index (vs B0), build ~2 s over B0 (was ~7 s for `leadi4-frozen`),
 query latency ~B0+0.2 ms, load −1.5 s. It strictly dominates both

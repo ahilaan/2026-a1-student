@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Phase E probe -- lead/title bonus, bounded.
 
-Aditya adds an additive bonus for query terms that appear in a document's
+the reference system adds an additive bonus for query terms that appear in a document's
 lead window (~first 12 analysed tokens). Rather than a new persisted
 index structure, this probe reranks a *cached* candidate's top-100 by
 RRF-fusing it with a lead-match ranking:
@@ -13,7 +13,7 @@ If a small w_title closes the Cranfield/CACM gap without hurting
 TREC/Touche, it is worth a real first-pass implementation; the index-byte
 cost of the structure it would need is reported below.
 
-  python -m scripts.quality.aditya_titlebonus --tag <cache-tag> --cand <name> [--w 0.1,0.2,0.35] [--W 12]
+  python -m scripts.quality.lead_titlebonus --tag <cache-tag> --cand <name> [--w 0.1,0.2,0.35] [--W 12]
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 from harness.metrics import evaluate_run
 from harness.trec_io import read_qrels, read_queries
-from scripts.quality.aditya_forensics import CACHE, PW, SPARSE5, _files
+from scripts.quality.lead_forensics import CACHE, PW, SPARSE5, _files
 from scripts.quality.noprf2 import DATA, INDEX_DIR, INDEX_ROOT, SHORT
 from submission import retrieve as F
 

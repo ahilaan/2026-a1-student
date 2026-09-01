@@ -38,9 +38,9 @@ MEMORY_REDUCTION_LOG.md export-ignore
 CLAUDE_FINAL_MEMORY_REDUCTION_PASS.md export-ignore
 scripts/quality export-ignore
 runs/quality export-ignore
-B0_TO_ADITYA_RM3_FORENSICS.md export-ignore
+B0_LEAD_BONUS_FORENSICS.md export-ignore
 COL7364_FINAL_CANONICAL_STATE_SEP1.md export-ignore
-ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md export-ignore
+LEAD_ARCHITECTURE_CAMPAIGN.md export-ignore
 LEADI4_SYSTEMS_OPTIMIZATION_FINAL.md export-ignore
 LEAD_SELECTIVE_GATING_LOG.md export-ignore
 LEADI5_GATE_FINAL_CALIBRATION.md export-ignore

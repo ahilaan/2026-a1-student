@@ -144,7 +144,7 @@ def prf2_rm3_fusion_score(query: str, k: int, k1: float = 2.4, b: float = 0.6,
     ``p_emit_bm25`` returns ``(prf2, rm3, bm25)`` instead of ``(prf2, rm3)``
     -- the first-pass BM25 top-k, for the student-competition 3-arm fusion
     (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md).
-    ``lead_upstream_w`` != 0 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md
+    ``lead_upstream_w`` != 0 (LEAD_ARCHITECTURE_CAMPAIGN.md
     Phase 1): adds ``lead_upstream_w * Σ_{j: lead_q_ids[j] ∈ lead(d)}
     lead_q_idf[j] / lead_q_mass`` to every first-pass BM25 score, so the
     title/lead signal perturbs feedback-doc selection, the RM3 posterior,

@@ -1073,7 +1073,7 @@ std::vector<std::pair<std::string, double>> rm3_lab(
         for (int i = 0; i < F; ++i) pdq[i] = 1.0 / F;
     } else if (posterior_mode == 3) {
         // raw first-pass-score proportional: w_i = max(s_i,0) / sum_j max(s_j,0)
-        // (Aditya's feedback-document weighting -- no softmax exponentiation).
+        // (raw feedback-document weighting -- no softmax exponentiation).
         double s = 0.0;
         for (int i = 0; i < F; ++i) { pdq[i] = std::max(0.0, initial[i].second); s += pdq[i]; }
         if (s > 1e-12) { for (int i = 0; i < F; ++i) pdq[i] /= s; }
@@ -1100,7 +1100,7 @@ std::vector<std::pair<std::string, double>> rm3_lab(
         const auto& fwd = index.forward_terms(doc);
         if (fb_terms_per_doc > 0 && static_cast<int>(fwd.size()) > fb_terms_per_doc) {
             // Phase C: this feedback doc contributes only its top
-            // `fb_terms_per_doc` terms by tf * idf (Aditya's per-document
+            // `fb_terms_per_doc` terms by tf * idf (a per-document
             // salient-term restriction), instead of its whole vocabulary.
             std::vector<std::pair<uint32_t, double>> salient;
             salient.reserve(fwd.size());
@@ -1717,10 +1717,11 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     // ---- rm3 feedback-doc posterior P(d|q) over its F_r docs ----
     std::vector<double> pdq(F_r);
     if (r_raw_posterior && F_r > 0) {
-        // ADITYA_RECONSTRUCTION Phase 4: Aditya weights feedback docs by
-        // w_i = max(s_i,0) / Σ_j max(s_j,0) -- the raw (title-aware)
-        // first-pass score, NOT a softmax. Tested on the title-aware first
-        // pass so the score distribution has his structural ingredients.
+        // lead-architecture campaign Phase 4: an alternative feedback-doc
+        // weighting -- w_i = max(s_i,0) / Σ_j max(s_j,0), the raw
+        // (title-aware) first-pass score, NOT a softmax. Tested on the
+        // title-aware first pass so the score distribution has the same
+        // structural ingredients.
         double s = 0.0;
         for (int i = 0; i < F_r; ++i) { pdq[i] = std::max(0.0, initial[i].second); s += pdq[i]; }
         if (s > 1e-12) { for (int i = 0; i < F_r; ++i) pdq[i] /= s; }

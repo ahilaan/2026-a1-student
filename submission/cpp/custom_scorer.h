@@ -372,12 +372,12 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
 // cross-dataset `student-competition` fusion adds
 // (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md). The pybind wrapper drops it
 // unless p_emit_bm25=True so existing 2-tuple callers are unaffected.
-// PHASE 1 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): optional additive
+// PHASE 1 (LEAD_ARCHITECTURE_CAMPAIGN.md): optional additive
 // lead/title bonus on the FIRST-PASS BM25 score -- applied inside the
 // shared feedback_set() BEFORE feedback-doc selection, so it perturbs the
 // BM25 arm, the RM3 posterior P(d|q), both arms' feedback docs and the
-// shared rescore-pool selection. This is Aditya's title-bonus-in-the-
-// first-pass, not our final-stage reranker.
+// shared rescore-pool selection. This is the title-bonus-in-the-first-pass
+// variant, not the final-stage reranker.
 //   bonus(d) = w * ( Σ_{j : q_ids[j] ∈ lead(d)} q_idf[j] ) / q_mass
 // w == 0, empty q_ids, q_mass <= 0, or no lead sets loaded => a complete
 // no-op: the fusion is bit-identical to the frozen B0 / LEADI3 first pass.
@@ -399,7 +399,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       double p_anchor_eta = 0.0, double p_exp_cap_rho = 0.0, double p_bm25_reg_beta = 0.0,
                       double p_cov_gamma = 0.0, const LeadUpstream* lead_upstream = nullptr,
                       double bmp_delta = 0.0, bool r_raw_posterior = false);
-// bmp_delta > 0 (ADITYA_RECONSTRUCTION Phase 3): BM25+ (Lv&Zhai) flat
+// bmp_delta > 0 (lead-architecture campaign Phase 3): BM25+ (Lv&Zhai) flat
 // `delta * idf` lower bound on every matched term, applied ONLY to the
 // first-pass BM25 that feeds feedback selection (feedback_set) -- the BM25
 // arm, RM3 posterior and both feedback sets see it; the final RM3/PRF2

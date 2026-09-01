@@ -1,13 +1,13 @@
 #!/usr/bin/env python
-"""ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN harness.
+"""lead-architecture campaign_FINAL_CAMPAIGN harness.
 
 Drives the real production retrieve() with (upstream lead weight, final
 lead bonus) configs, reloading the index per config (set_lead_terms fires
 at load based on _LEAD_UPSTREAM_W). Full cross-dataset table + catastrophic
 count vs a reference config.
 
-  python -m scripts.quality.aditya_recon --configs p1
-  python -m scripts.quality.aditya_recon --bm25-dist            # first-pass score magnitudes
+  python -m scripts.quality.lead_recon --configs p1
+  python -m scripts.quality.lead_recon --bm25-dist            # first-pass score magnitudes
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ DS_ALL = ["trec-covid-local", "touche-v2", "scifact", "fiqa", "nfcorpus", "argua
 # skip it in sweeps, run it only on finalists.
 DS = [d for d in DS_ALL if d != "quora"]
 CLASSIC = {"cranfield", "cacm"}
-ADITYA = {"trec-covid-local": .7438, "touche-v2": .4533, "cranfield": .3322, "cacm": .4942,
+TOP-ENTRY = {"trec-covid-local": .7438, "touche-v2": .4533, "cranfield": .3322, "cacm": .4942,
           "arguana": .3425, "scidocs": .1555}
 
 import math
@@ -240,10 +240,10 @@ def run_configs(configs, tag):
     print(f"\n{'Δ vs '+ref:16s} " + " ".join(f"{SHORT[n][:7]:>7s}" for n in DS))
     for nm, *_ in configs[1:]:
         print(f"{nm:16s} " + " ".join(f"{ndcg[nm][n]-ndcg[ref][n]:+7.4f}" for n in DS))
-    print(f"\n{'dist to Aditya':16s} " + " ".join(f"{SHORT[n][:7]:>7s}" for n in ADITYA))
+    print(f"\n{'dist to the top public entry':16s} " + " ".join(f"{SHORT[n][:7]:>7s}" for n in TOP-ENTRY))
     for nm, *_ in configs:
-        s = sum(abs(ndcg[nm][n] - ADITYA[n]) for n in ADITYA)
-        print(f"{nm:16s} " + " ".join(f"{abs(ndcg[nm][n]-ADITYA[n]):7.4f}" for n in ADITYA) + f"   sum {s:.4f}")
+        s = sum(abs(ndcg[nm][n] - TOP-ENTRY[n]) for n in TOP-ENTRY)
+        print(f"{nm:16s} " + " ".join(f"{abs(ndcg[nm][n]-TOP-ENTRY[n]):7.4f}" for n in TOP-ENTRY) + f"   sum {s:.4f}")
 
     Path("runs/quality").mkdir(parents=True, exist_ok=True)
     Path(f"runs/quality/recon_{tag}.json").write_text(json.dumps(

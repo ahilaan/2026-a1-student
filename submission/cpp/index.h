@@ -186,7 +186,7 @@ public:
     }
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
 
-    // PHASE 1 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): the frozen LEADI3
+    // PHASE 1 (LEAD_ARCHITECTURE_CAMPAIGN.md): the frozen LEADI3
     // per-doc lead term-id sets, pushed in from Python at load so the C++
     // first pass (custom_scorer.cpp's feedback_set) can add an upstream
     // title/lead bonus. Internal-doc-id order; each row is sorted so

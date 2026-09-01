@@ -179,10 +179,11 @@ _FUSION_W = _FUSION_W_RM3   # back-compat alias for external callers
 _FUSION_C = 60.0
 _FUSION_DEPTH = 100
 
-# --- Lead / title bonus (B0_TO_ADITYA_RM3_FORENSICS.md, option 1;
+# --- Lead / title bonus (B0_LEAD_BONUS_FORENSICS.md, option 1;
 # COL7364_FINAL_CANONICAL_STATE §19 storage pass).
-# Aditya (leaderboard #1) adds an additive first-pass bonus for query terms
-# occurring in a document's lead window (~first 12 analysed tokens). We keep
+# A lead/title-position heuristic (used by the top public leaderboard
+# entry) adds an additive bonus for query terms occurring in a document's
+# lead window (~first 12 analysed tokens). We keep
 # no token order in the index, so build_index() writes a per-doc lead-term
 # set (submission/lead_index.py, the top _LEAD_TOPK ids by IDF) into
 # index.pack, and retrieve() adds
@@ -192,9 +193,9 @@ _FUSION_DEPTH = 100
 #
 # _LEAD_BONUS == 0 reproduces the frozen B0 fusion BYTE-FOR-BYTE (no
 # lead.bin is written, nothing is looked up -- ranking hash b68f81b…).
-# _LEAD_BONUS = 0.003 (shipped on student-aditya-leadbonus): vs B0, over 9
+# _LEAD_BONUS = 0.003 (shipped on student-lead-bonus): vs B0, over 9
 # BEIR + classic collections -- Touche +0.0095, Cranfield +0.0095 (closes
-# ~31% of the gap to Aditya), TREC +0.0013, FiQA +0.0046, SCIDOCS +0.0042,
+# ~31% of the gap to the top public entry), TREC +0.0013, FiQA +0.0046, SCIDOCS +0.0042,
 # NFCorpus +0.0020, ArguAna ~flat; SciFact -0.0127, CACM ~flat; BEIR-7
 # equal-domain 0.4191 -> 0.4204, MAP@10 -0.0006. Both public guardrails
 # (TREC >= .73, Touche >= .445) hold and improve.
@@ -208,7 +209,7 @@ _LEAD_WINDOW = 12
 _LEAD_BONUS = 0.003
 _LEAD_TOPK = 8            # highest-IDF lead term ids kept per doc (storage cap)
 
-# --- PHASE 1 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): apply the SAME
+# --- PHASE 1 (LEAD_ARCHITECTURE_CAMPAIGN.md): apply the SAME
 # IDF lead-coverage term to the FIRST-PASS BM25 score (inside the shared
 # feedback_set, before feedback-doc selection) instead of / in addition to
 # the final fused score. 0 = off (no upstream effect; identical to LEADI3
@@ -216,13 +217,13 @@ _LEAD_TOPK = 8            # highest-IDF lead term ids kept per doc (storage cap)
 # weight is unrelated to _LEAD_BONUS -- sweep it separately.
 _LEAD_UPSTREAM_W = 0.0
 
-# --- PHASE 3 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): BM25+ delta on the
+# --- PHASE 3 (LEAD_ARCHITECTURE_CAMPAIGN.md): BM25+ delta on the
 # first-pass BM25 that feeds feedback selection (feedback_set only -- the
 # final RM3/PRF2 expansion rescore stays plain BM25). 0 = off.
 _BMP_DELTA = 0.0
 
 # --- PHASE 4: RM3 feedback-doc posterior = normalised raw first-pass score
-# (Aditya's w_i = s_i/Σs_j) instead of softmax(s_i/temp). False = frozen.
+# (raw-score weighting w_i = s_i/Σs_j) instead of softmax(s_i/temp). False = frozen.
 _RM3_RAW_POSTERIOR = False
 
 _INDEX: Optional[InvertedIndex] = None
@@ -230,7 +231,7 @@ _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled
 _LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for the upstream bonus)
 _IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
-# --- PHASE 2 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): saturated title TF.
+# --- PHASE 2 (LEAD_ARCHITECTURE_CAMPAIGN.md): saturated title TF.
 # When _LEAD_TF_MODE is set, build_index() persists a repeat/tf code per
 # lead term, load_index() fills _LEAD_TF, and _lead_bonus() weights each
 # lead term's contribution by _LEAD_TF_MODE's g(tf). g(1) == 1 so a doc
@@ -274,7 +275,7 @@ _LEAD_CPP_READY = False   # systems Phase 4: final bonus runs in C++ (Index.lead
 #
 # _LEAD_GATE_MODE = None reproduces the frozen LEADI5 ranking `9cf557b7`
 # BYTE-FOR-BYTE (verified: dev hash + 95 tests). "hit10" = gate enabled
-# (branch student-aditya-gated / tag leadi5-gated-frozen).
+# (tag leadi5-gated-frozen).
 _LEAD_GATE_MODE = "hit10"
 _LEAD_GATE_T = 0.4
 

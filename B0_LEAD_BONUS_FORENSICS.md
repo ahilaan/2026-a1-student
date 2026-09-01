@@ -1,7 +1,7 @@
-# B0 → Aditya RM3 forensics
+# B0 → the top public entry RM3 forensics
 
 Reset to **B0 / `student-competition`** as the offline development base
-(branch `student-aditya-rm3` from `9638d66`). H1's shallow-RM3 assumptions
+(branch `student-lead-rm3` from `9638d66`). H1's shallow-RM3 assumptions
 (F=7, μ=300, λ=0.68, b_final=0.48) are **not** carried forward. No
 Bo1/DFR/LTR, no analyzer change.
 
@@ -12,9 +12,9 @@ rebuild, and the fusion byte-identity test still passes). Knobs added:
 `w_i = max(s_i,0)/Σ max(s_j,0)`), `fb_terms_per_doc` (top-N tf·idf terms per
 feedback doc), `bmp_delta` (BM25+, threaded through `accumulate_bm25` →
 `feedback_set` → the final weighted pass; `== 0` is bit-identical to
-Okapi BM25). Harness: `scripts/quality/aditya_forensics.py` (kinds `B0` /
+Okapi BM25). Harness: `scripts/quality/lead_forensics.py` (kinds `B0` /
 `armR` / `br` = 2-arm BM25(+)⊕RM3 RRF / `lab`) and
-`aditya_titlebonus.py` (Phase E lead-bonus probe).
+`lead_titlebonus.py` (Phase E lead-bonus probe).
 
 Classic held-out collections added (gitignored; rebuild via
 `scripts/generalization/prep_{cranfield,cacm}.py`): **Cranfield** (1400
@@ -44,7 +44,7 @@ per-run tables.
 B0 ranking hash reproduced exactly (`b68f81b3…`, TREC-COVID dev nDCG@10
 0.74085).
 
-| Dataset | Aditya (#1) | B0 | H1 | closest |
+| Dataset | top public entry | B0 | H1 | closest |
 |---|---:|---:|---:|---|
 | TREC-COVID | 0.7438 | **0.7409** | 0.6924 | B0 (−0.003) |
 | Touché | 0.4533 | **0.4509** | 0.4388 | B0 (−0.002) |
@@ -53,7 +53,7 @@ B0 ranking hash reproduced exactly (`b68f81b3…`, TREC-COVID dev nDCG@10
 | ArguAna | 0.3425 | **0.3496** | 0.3918 | B0 (+0.007) |
 | SCIDOCS | 0.1555 | **0.1535** | 0.1592 | B0 (−0.002) |
 
-B0 matches Aditya to ≤ 0.003 on the four BEIR fingerprint datasets. The
+B0 matches the top public entry to ≤ 0.003 on the four BEIR fingerprint datasets. The
 only daylight is the two classic collections — **Cranfield +0.031, CACM
 +0.015** — and there H1 (less-peaky RM3) is closer. Those gaps are ~2× his
 whole TREC/Touché edge; something in his ranker is doing work on the
@@ -119,7 +119,7 @@ less — a wash at best, a loss in aggregate.
 the pipeline, raw-score feedback weighting **does recover Touché to
 0.449–0.453 (≈ B0)**, which no softmax-RM3 configuration ever managed.
 The v1 test (raw weights on the ordinary BM25 first pass) was not
-equivalent to Aditya's (raw weights on BM25+ + title scores). **However**
+equivalent to the top public entry's (raw weights on BM25+ + title scores). **However**
 the recovery is bought at a ruinous price everywhere else: TREC −0.07 to
 −0.13, ArguAna −0.10, SCIDOCS/Cranfield/CACM all down, and 473–570
 catastrophic queries — the worst of the entire campaign. Raw-score + BM25+
@@ -129,7 +129,7 @@ improvement. The ~250-pool rerank structure (tested at F=20 and F=50) is
 
 ## Phase E — lead / title bonus (bounded probe)
 
-Aditya adds an additive bonus for query terms in a document's lead window
+the reference system adds an additive bonus for query terms in a document's lead window
 (~first 12 analysed tokens). Probe (no new persisted structure yet):
 rerank a candidate's top-100 by `RRF(candidate @ 1.0, sort-by-lead-match @
 w_title)`, where lead-match `T(d) = Σ_{t ∈ q ∩ lead(d)} idf(t)`.
@@ -148,12 +148,12 @@ BM25⊕RM3, BM25+⊕RM3, raw-score): the lead bonus **helps Touché, Cranfield,
 CACM, ArguAna, SCIDOCS and (mildly) FiQA, and hurts SciFact** —
 monotonically in w_title. On B0 at w=0.10 the SciFact cost is −0.021 and
 roughly cancels the sum of the six gains; **BEIR-7 equal-domain drifts
-slightly *down* at every w**. At w=0.20 CACM reaches 0.491 (≈ Aditya's
+slightly *down* at every w**. At w=0.20 CACM reaches 0.491 (≈ the top public entry's
 0.494) and Cranfield 0.313 (half the gap closed) — but SciFact is −0.036.
 
 The RRF-blend probe reads as a **Touché / classic ↔ SciFact trade-off
 knob** — but that was the wrong insertion point. The blend re-ranks the
-*final* top-100 as a full extra arm; Aditya's bonus is a small *additive*
+*final* top-100 as a full extra arm; the top public entry's bonus is a small *additive*
 term on the first-pass score. Implemented that way (below), the signal is
 net-positive.
 
@@ -176,7 +176,7 @@ Real `retrieve()`, 9 collections, `_LEAD_BONUS = 0.003` vs B0:
 
 TREC-COVID dev (the public primary, `scripts/codex_benchmark.py`, real
 build): nDCG@10 0.74085 → **0.74219 (+0.00134)**, MAP@10 0.019517 →
-**0.019652 (+0.000135)** — both up. Fingerprint distance to Aditya
+**0.019652 (+0.000135)** — both up. Fingerprint distance to the top public entry
 0.0600 → 0.0574 (0.0492 at bonus 0.005). Both public guardrails hold and
 improve (TREC 0.742, Touché 0.460).
 
@@ -207,15 +207,15 @@ the interaction picture:
 
 **B0's PRF2\* arm is structurally load-bearing** — the single component
 that lifts TREC-COVID *and* Touché *and* spares sparse/classic. Every
-*no-PRF2* substitute from Aditya's parts trades one for another. The
+*no-PRF2* substitute from the top public entry's parts trades one for another. The
 lead/title bonus is different: it sits *on top of* B0 (PRF2 kept) and is
-the one Aditya mechanism our engine genuinely lacked — implemented as a
+the one the top public entry mechanism our engine genuinely lacked — implemented as a
 gentle additive first-pass nudge it is a small **net** improvement, not a
 trade-off knob.
 
 ## Recommendation — probe **B0 + lead/title bonus (`_LEAD_BONUS = 0.003`)**
 
-Shipped on branch `student-aditya-leadbonus`
+Shipped on branch `student-lead-bonus`
 (`9a9e872a3af181b3b00d4a314c2d46b24c34ec473cc9e6d27e627a7ba3109d83`),
 probe ZIP `col764_a1/tmp2/2023CS10076_leadbonus_probe.zip` (clean-room
 build-verified). `_LEAD_BONUS = 0` on the branch is byte-identical B0.
@@ -223,7 +223,7 @@ build-verified). `_LEAD_BONUS = 0` on the branch is byte-identical B0.
 - **The first genuine improvement over B0 in the campaign.** TREC-COVID
   dev nDCG@10 +0.00134 and MAP@10 +0.000135 (both up on the public
   primary); across 9 collections Touché +0.0095, Cranfield +0.0095
-  (closes ~31 % of the gap to Aditya), FiQA/SCIDOCS/NFCorpus up, ArguAna
+  (closes ~31 % of the gap to the top public entry), FiQA/SCIDOCS/NFCorpus up, ArguAna
   flat; BEIR-7 equal-domain +0.0013. Both guardrails hold and improve.
 - **One material loss:** SciFact −0.0127 (−1.9 % relative). CACM ≈ flat.
 - **Efficiency cost is real:** `index.pack` **+28 %** (15.66 → 20.03 MB)

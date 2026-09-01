@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""B0_TO_ADITYA_RM3_FORENSICS -- Phases 0 / A / B / C / D.
+"""B0_TO_TOP-ENTRY_RM3_FORENSICS -- Phases 0 / A / B / C / D.
 
 Starts from B0 (student-competition). No PRF2 is ever reintroduced. The
 research vehicle is custom_scorer.cpp::rm3_lab (off the production path;
@@ -37,7 +37,7 @@ from harness.trec_io import read_qrels, read_queries
 from scripts.quality.noprf2 import DATA, INDEX_DIR, INDEX_ROOT, SHORT
 from submission import retrieve as F
 
-CACHE = Path("runs/quality/aditya")
+CACHE = Path("runs/quality/leadfx")
 BEIR8 = ["trec-covid-local", "touche-v2", "scifact", "fiqa", "nfcorpus", "arguana", "scidocs", "quora"]
 CLASSIC = ["cranfield", "cacm"]
 ALL10 = BEIR8 + CLASSIC
@@ -190,7 +190,7 @@ def run_eval(names, cfgs, tag):
               f"{cr:7.4f} {cm:7.4f} {o:7.4f} {cat:6d}")
 
     Path("runs/quality").mkdir(parents=True, exist_ok=True)
-    Path(f"runs/quality/aditya_{tag}.json").write_text(json.dumps(
+    Path(f"runs/quality/leadfx_{tag}.json").write_text(json.dumps(
         {name: {n: {"ndcg": round(ND[(name, n)], 5), "map": round(MP[(name, n)], 5)} for n in names}
          for name in nm}, indent=1) + "\n")
 

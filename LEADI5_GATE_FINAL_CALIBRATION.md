@@ -180,7 +180,7 @@ probed-quality-known ranking for a sub-noise aggregate gain — plain
 
 ## Clean-room artifact
 
-Branch **`student-aditya-gated`**, tag **`leadi5-gated-frozen`**. The only
+Branch **`student-lead-gated`**, tag **`leadi5-gated-frozen`**. The only
 functional change vs `leadi5-systems-frozen`: `_LEAD_GATE_MODE = None →
 "hit10"` in `submission/retrieve.py` (plus the two campaign logs +
 harness). No C++, no index format, no PRF2/RM3/BM25/analyzer/lead-storage

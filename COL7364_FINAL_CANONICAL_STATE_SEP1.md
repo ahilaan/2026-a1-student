@@ -25,7 +25,7 @@ The current task is **not** to restart a broad ranking search. We finally have o
 The lead signal now costs **+4.74% index** (not +28%) and **~10.8 s
 build** (not ~18 s), ranking byte-identical (hash `9a9e872…`, clean-room
 verified). Estimated hidden index ~10.93 MB — ~1.3 MB *smaller* than
-Aditya. Size-score cost dropped from ~−0.0116 to ~−0.0019, so the
+the top public entry. Size-score cost dropped from ~−0.0116 to ~−0.0019, so the
 candidate's net EV is now plausibly positive (§14-new). The one
 remaining soft cost is +5.3 s build time (efficiency component). See
 §10.1 / §13-new / §14-new / §19-STATUS.
@@ -95,7 +95,7 @@ Latest relevant snapshot:
 
 | Rank | Student | nDCG@10 | MAP@10 | Index bytes | Efficiency | Dev score |
 |---:|---|---:|---:|---:|---:|---:|
-| 1 | Aditya Anand | **0.2286** | **0.1254** | **12,245,865** | **+0.09** | **0.9647** |
+| 1 | Top public entry | **0.2286** | **0.1254** | **12,245,865** | **+0.09** | **0.9647** |
 | 2 | Ambar Gogia | 0.2276 | 0.1276 | 16,480,663 | +0.06 | 0.9159 |
 | 3 | Gandem Nitin | 0.2260 | 0.1270 | 11,257,918 | +0.07 | 0.9122 |
 | 4 | Ayush Singhal | 0.2272 | 0.1251 | 16,147,208 | +0.08 | 0.9068 |
@@ -106,8 +106,8 @@ Latest relevant snapshot:
 Key gaps:
 
 ```text
-B0 → Aditya hidden nDCG gap = 0.0158
-B0 already has a smaller index than Aditya.
+B0 → top-entry hidden nDCG gap = 0.0158
+B0 already has a smaller index than the top public entry.
 Quality, not memory, is the primary reason for the rank gap.
 ```
 
@@ -206,17 +206,17 @@ Canonical B0 nDCG@10:
 
 Important interpretation:
 
-B0 is **already extremely close to Aditya** on several public datasets, despite a huge hidden nDCG gap. Therefore merely matching Aditya's public TREC/Touché numbers cannot by itself explain the hidden leaderboard difference.
+B0 is **already extremely close to the top public entry** on several public datasets, despite a huge hidden nDCG gap. Therefore merely matching the top public entry's public TREC/Touché numbers cannot by itself explain the hidden leaderboard difference.
 
 ---
 
-# 5. Aditya: only facts explicitly revealed by him
+# 5. the top public entry: only facts explicitly revealed by him
 
 Treat the following as **MEASURED / USER-SUPPLIED FACT**, not speculation.
 
-## 5.1 Aditya public results
+## 5.1 top-entry public results
 
-| Dataset | Aditya nDCG@10 | Aditya MAP@10 |
+| Dataset | the top public entry nDCG@10 | the top public entry MAP@10 |
 |---|---:|---:|
 | TREC-COVID | **0.7438** | 0.0197 |
 | Touché | **0.4533** | 0.1448 |
@@ -235,11 +235,11 @@ Touché index ≈ 45,301,041 B
 The hidden leaderboard shows:
 
 ```text
-Aditya hidden index = 12,245,865 B
-Aditya hidden nDCG  = 0.2286
+top-entry hidden index = 12,245,865 B
+top-entry hidden nDCG  = 0.2286
 ```
 
-## 5.2 Aditya's described pipeline
+## 5.2 the top public entry's described pipeline
 
 ### Analysis
 
@@ -288,7 +288,7 @@ Aditya hidden nDCG  = 0.2286
 
 ### Feedback-document weighting
 
-Aditya explicitly clarified that feedback-document weights are based on normalized **raw first-pass score**, conceptually:
+the top entrant explicitly clarified that feedback-document weights are based on normalized **raw first-pass score**, conceptually:
 
 ```text
 w_i = s_i / sum_j s_j
@@ -296,7 +296,7 @@ w_i = s_i / sum_j s_j
 
 where `s_i` is his BM25+ + title/lead score.
 
-This matters because earlier we incorrectly treated raw-score weighting as independently equivalent to changing only the posterior in our ordinary-BM25 RM3. It is not equivalent to Aditya's whole pipeline.
+This matters because earlier we incorrectly treated raw-score weighting as independently equivalent to changing only the posterior in our ordinary-BM25 RM3. It is not equivalent to the top public entry's whole pipeline.
 
 ---
 
@@ -377,12 +377,12 @@ H1 equal-domain and sparse-heavy aggregates looked good, but it paid a severe TR
 
 Later measured:
 
-| Dataset | Aditya | B0 | H1 |
+| Dataset | the top public entry | B0 | H1 |
 |---|---:|---:|---:|
 | Cranfield | **0.3322** | 0.3012 | **0.3206** |
 | CACM | **0.4942** | 0.4796 | **0.4853** |
 
-H1 is closer to Aditya on Cranfield/CACM, but this did not justify H1 as final candidate because its TREC/Touché regressions are large.
+H1 is closer to the top public entry on Cranfield/CACM, but this did not justify H1 as final candidate because its TREC/Touché regressions are large.
 
 ## 7.4 Interpretation
 
@@ -394,7 +394,7 @@ Development was correctly reset to B0.
 
 ---
 
-# 8. First Aditya-forensics campaign: what was learned and what was wrong
+# 8. First lead-bonus forensics campaign: what was learned and what was wrong
 
 The first campaign attempted to remove PRF2 and test RM3 changes.
 
@@ -440,8 +440,8 @@ skip BM25+/title
 
 That was not a valid causal conclusion because:
 
-1. "remove PRF2" was effectively tested as RM3 alone, while Aditya's architecture contains a strong first-pass BM25+/title anchor;
-2. raw-score weighting was tested downstream of our ordinary BM25, not downstream of Aditya-like BM25+ + title scoring;
+1. "remove PRF2" was effectively tested as RM3 alone, while the top public entry's architecture contains a strong first-pass BM25+/title anchor;
+2. raw-score weighting was tested downstream of our ordinary BM25, not downstream of title-aware BM25+ + title scoring;
 3. BM25+ and title are upstream of feedback-doc selection and therefore absolutely can alter RM3 behavior;
 4. the absolute hidden nDCG scale cannot be compared directly to Cranfield/CACM to infer task similarity.
 
@@ -449,12 +449,12 @@ This prompted a corrected campaign.
 
 ---
 
-# 9. Corrected Aditya campaign v2
+# 9. Corrected the top public entry campaign v2
 
 Branch:
 
 ```text
-student-aditya-rm3
+student-lead-rm3
 commit 65d2e48
 ```
 
@@ -537,7 +537,7 @@ are superseded by §13-new / §14-new below.
 Branch:
 
 ```text
-student-aditya-leadbonus   HEAD 5ed6b52
+student-lead-bonus   HEAD 5ed6b52
 ```
 
 Probe zip:
@@ -631,9 +631,9 @@ Important:
 
 **This is a final lead-aware reranking bonus over B0's fused RRF output.**
 
-It is **not the same mechanism as Aditya's first-pass title TF bonus**.
+It is **not the same mechanism as the top public entry's first-pass title TF bonus**.
 
-Aditya's title bonus changes first-pass scores and can therefore change PRF/RM3 feedback docs.
+the top public entry's title bonus changes first-pass scores and can therefore change PRF/RM3 feedback docs.
 Our current candidate leaves B0's BM25/PRF2/RM3 candidate generation intact and adds a final normalized lead-coverage feature.
 
 This distinction must not be forgotten.
@@ -668,7 +668,7 @@ Measured real `retrieve()` results:
 | **SciFact** | 0.6775 | **0.6648** | **−0.0127** |
 | **CACM** | 0.4796 | **0.4768** | ~−0.0028 |
 | **BEIR-7 equal-domain** | 0.4191 | **0.4204** | **+0.0013** |
-| fingerprint distance to Aditya | 0.0600 | **0.0574** | −0.0026 |
+| fingerprint distance to the top public entry | 0.0600 | **0.0574** | −0.0026 |
 
 This is the **first genuine broad quality improvement over B0 in the final campaign**:
 
@@ -682,16 +682,16 @@ This is the **first genuine broad quality improvement over B0 in the final campa
 - SciFact is the one clear material loss;
 - CACM is slightly worse.
 
-Do not describe this as "we matched Aditya."
+Do not describe this as "we matched the top entry."
 We did not.
 
 ---
 
-# 12. How close the lead candidate is to Aditya
+# 12. How close the lead candidate is to the top public entry
 
 Common fingerprint:
 
-| Dataset | Aditya | B0 | Lead candidate | Lead − Aditya |
+| Dataset | the top public entry | B0 | Lead candidate | Lead − the top public entry |
 |---|---:|---:|---:|---:|
 | TREC | 0.7438 | 0.7409 | **0.7422** | −0.0016 |
 | Touché | 0.4533 | 0.4509 | **0.4604** | +0.0071 |
@@ -702,11 +702,11 @@ Common fingerprint:
 
 Interpretation:
 
-- We are essentially in Aditya's neighborhood on TREC, Touché and SCIDOCS.
+- We are essentially in the top public entry's neighborhood on TREC, Touché and SCIDOCS.
 - Cranfield closes about 31% of the original gap.
 - CACM does not close; it worsens slightly.
 - The aggregate fingerprint distance only improves modestly (~4% relative).
-- Therefore the lead feature is promising because it **improves B0 broadly**, not because it proves we have reverse-engineered Aditya.
+- Therefore the lead feature is promising because it **improves B0 broadly**, not because it proves we have reverse-engineered the top public entry.
 
 ---
 
@@ -773,11 +773,11 @@ Predicted hidden size (estimate, not measured):
 10,437,774 × 1.0474 ≈ 10.93 MB      (+~0.49 MB vs B0 hidden)
 ```
 
-Compared with Aditya:
+Compared with the top public entry:
 
 ```text
-Aditya hidden index   ≈ 12.25 MB
-predicted LEADI3 hidden ≈ 10.93 MB   → ~1.3 MB SMALLER than Aditya
+top-entry hidden index   ≈ 12.25 MB
+predicted LEADI3 hidden ≈ 10.93 MB   → ~1.3 MB SMALLER than the top public entry
 ```
 
 Approx size-score cost (slope 0.00396 total score / MB):
@@ -808,7 +808,7 @@ open efficiency risk (§19-remaining).
 ## 14-old. LEADI2 — SUPERSEDED
 
 Multiplier 20,031,567 / 15,655,767 ≈ 1.2795 → hidden ≈ 13.36 MB
-(+2.92 MB, ~1.1 MB *larger* than Aditya), size-score loss ≈ 0.0116,
+(+2.92 MB, ~1.1 MB *larger* than the top public entry), size-score loss ≈ 0.0116,
 needing ~0.0165 nDCG to offset. This is why the §19 storage pass was
 run.
 
@@ -901,7 +901,7 @@ therefore hidden is not classic-like
 
 Different collections have different qrels and difficulty; absolute nDCG scales are not comparable that way.
 
-## Mistake 6: treating the current lead bonus as identical to Aditya's title mechanism
+## Mistake 6: treating the current lead bonus as identical to the top public entry's title mechanism
 
 It is not.
 
@@ -912,7 +912,7 @@ final B0 fused RRF score
 + normalized query/lead IDF coverage bonus
 ```
 
-Aditya:
+the top public entry:
 
 ```text
 title tf contributes to first-pass BM25+/title score
@@ -989,10 +989,10 @@ Known and safe.
 ## Candidate (LEADI3, commit `5ed6b52`, clean-room verified)
 
 ```text
-student-aditya-leadbonus
+student-lead-bonus
 lead top-8 IDF terms in first 12 tokens, bonus weight 0.003
 ranking hash = 9a9e872...   (unchanged)
-index.pack   = 16,397,770 B  (+4.74% vs B0; est. hidden ~10.93 MB, ~1.3 MB < Aditya)
+index.pack   = 16,397,770 B  (+4.74% vs B0; est. hidden ~10.93 MB, ~1.3 MB < the top public entry)
 build        = 10.8 s        (B0 ~5.5 s)
 query        = ~2.8 ms       (neutral)
 probe zip    = col764_a1/tmp2/2023CS10076_leadD_probe.zip
@@ -1137,7 +1137,7 @@ nDCG 0.2128
 MAP  0.1180
 index 10,437,774 B
 
-Aditya:
+the top public entry:
 nDCG 0.2286
 MAP  0.1254
 index 12,245,865 B
@@ -1155,11 +1155,11 @@ student-competition
     known hidden score
     DO NOT MODIFY
 
-student-aditya-rm3
-    corrected Aditya structural forensics
+student-lead-rm3
+    corrected the top public entry structural forensics
     commit mentioned in latest v2 report: 65d2e48
 
-student-aditya-leadbonus
+student-lead-bonus
     current lead/title candidate — current frontier
     HEAD 5ed6b52 (LEADI3 + C++ capture); 5290656 = LEADI2 (superseded)
 
