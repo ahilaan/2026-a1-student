@@ -180,4 +180,51 @@ probed-quality-known ranking for a sub-noise aggregate gain — plain
 
 ## Clean-room artifact
 
-<!-- FILL: artifact freeze -->
+Branch **`student-aditya-gated`**, tag **`leadi5-gated-frozen`** (commit
+`92a2e1b`). The only functional change vs `leadi5-systems-frozen`:
+`_LEAD_GATE_MODE = None → "hit10"` in `submission/retrieve.py` (plus the
+two campaign logs + harness). No C++, no index format, no
+PRF2/RM3/BM25/analyzer/lead-storage/build-pipeline change.
+
+Probe zip: **`col764_a1/tmp2/2023CS10076_leadi5_gated_probe.zip`**
+sha256 **`d5609edbf0e4887b239d29c7762f38f8715e1221a7b5984a08260be379641246`**
+(built with Windows git; `git archive leadi5-gated-frozen` reproduces it
+byte-for-byte, 3×).
+
+Clean-room (canonical zip → fresh extract → clean compile from source →
+graded benchmark, `tmp/cleanroom_gated2.sh`):
+
+| check | result |
+|---|---|
+| gate config in the archived tree | `_LEAD_GATE_MODE="hit10"`, `_LEAD_GATE_T=0.4`, `_LEAD_BONUS=0.003`, `_LEAD_TF_MODE="repeat_sqrt2"`, all research knobs 0/None/False |
+| clean C++ build from source | OK |
+| in-zip pytest | **87 passed**, 1 skipped |
+| repo pytest (gated working tree) | **95 passed**, 1 skipped |
+| index.pack | **16,471,422 B** — bit-identical to `leadi5-systems-frozen` (Δ 0; the gate adds no persisted bytes) |
+| build | 7.7 s (== LEADI5) |
+| load | 0.74 s |
+| dev nDCG@10 | **0.743868** (LEADI5 0.74310 → **+0.00077**) |
+| dev MAP@10 | **0.019687** (LEADI5 0.019685 → +0.000002, unchanged) |
+| ranking_sha256 | **`68ad319a288dcbe9b00f12989b50bdfc2106d99edb0b5a279efb5b0eed45515b`** |
+| deterministic across repetitions | ✅ True |
+| deterministic across independent builds | ✅ True (build #1 hash == build #2 hash) |
+| query latency (settled box) | median **2.51 ms**, mean 2.57, p95 3.25 — ≈ LEADI5; the ~0.08 ms gate cost is inside run-to-run variance |
+
+10-collection real-`retrieve()` verification (`tmp/gated_verify10.py`) —
+the frozen gated config reproduces the calibration `hard 0.4` table on
+every collection **to ±0.00000** (0 mismatches > 5e-4 vs the cache replica):
+
+| | TREC | Touché | SciFact | FiQA | NFCorpus | ArguAna | SCIDOCS | Cranfield | CACM | Quora |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| nDCG@10 | 0.7439 | 0.4638 | 0.6672 | 0.2353 | 0.3325 | 0.3499 | 0.1589 | 0.3109 | 0.4780 | 0.7779 |
+| MAP@10 | 0.01969 | 0.18982 | 0.61144 | 0.17690 | 0.12336 | 0.22771 | 0.09353 | 0.25270 | 0.23467 | 0.72815 |
+
+BEIR-7 eqavg nDCG **0.4216** / MAP **0.20606**; all-10 eqavg 0.4518; BEIR
+proxy 0.4352. (Quora — its `lead.bin` was built for this pass,
+`tmp/build_quora_lead.py`; the gate is 100 % on there and lead is ~inert,
+so gated == ungated LEADI5 == 0.7779.)
+
+**Frozen references NOT touched:** `leadi5-systems-frozen` (`af4effd`,
+`9cf557b7`), `2023CS10076_leadi5_probe.zip` (`f54411f1…`),
+`student-competition` (`9638d66`), `leadi3-frozen` (`4acbf9e`),
+`leadi4-frozen` (`ff6b4b7`).
