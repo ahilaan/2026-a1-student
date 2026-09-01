@@ -180,17 +180,28 @@ _FUSION_C = 60.0
 _FUSION_DEPTH = 100
 
 # --- Lead / title bonus (B0_TO_ADITYA_RM3_FORENSICS.md, option 1).
-# Aditya's first pass adds an additive bonus for query terms occurring in a
-# document's lead window (~first 12 analysed tokens). We keep no token
-# order in the index, so build_index() writes a per-doc lead-term set
-# (submission/lead_index.py) into index.pack, and retrieve() adds
+# Aditya (leaderboard #1) adds an additive first-pass bonus for query terms
+# occurring in a document's lead window (~first 12 analysed tokens). We keep
+# no token order in the index, so build_index() writes a per-doc lead-term
+# set (submission/lead_index.py, the top _LEAD_TOPK ids by IDF) into
+# index.pack, and retrieve() adds
 #   bonus(d) = _LEAD_BONUS * ( sum_{t in q & lead(d)} idf(t) / sum_{t in q} idf(t) )
 # to the fused RRF score -- a normalised [0,1] "IDF-weighted fraction of the
-# query present in d's lead", scaled by _LEAD_BONUS. _LEAD_BONUS == 0
-# reproduces the frozen B0 fusion byte-for-byte (nothing is looked up).
+# query present in d's lead", scaled by _LEAD_BONUS.
+#
+# _LEAD_BONUS == 0 reproduces the frozen B0 fusion BYTE-FOR-BYTE (no
+# lead.bin is written, nothing is looked up -- ranking hash b68f81b…).
+# _LEAD_BONUS = 0.003 (shipped on student-aditya-leadbonus): vs B0, over 9
+# BEIR + classic collections -- Touche +0.0095, Cranfield +0.0095 (closes
+# ~31% of the gap to Aditya), TREC +0.0013, FiQA +0.0046, SCIDOCS +0.0042,
+# NFCorpus +0.0020, ArguAna ~flat; SciFact -0.0127, CACM ~flat; BEIR-7
+# equal-domain 0.4191 -> 0.4204, MAP@10 -0.0006. Both public guardrails
+# (TREC >= .73, Touche >= .445) hold and improve. Cost: index.pack +~28%
+# (~4.4 MB lead.bin), build +~20 s (Python re-analyses the corpus prefix),
+# query latency +0.3 ms. See B0_TO_ADITYA_RM3_FORENSICS.md option 1.
 _LEAD_WINDOW = 12
-_LEAD_BONUS = 0.0
-_LEAD_TOPK = 4            # highest-IDF lead term ids kept per doc (storage cap)
+_LEAD_BONUS = 0.003
+_LEAD_TOPK = 8            # highest-IDF lead term ids kept per doc (storage cap)
 
 _INDEX: Optional[InvertedIndex] = None
 _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled/absent
