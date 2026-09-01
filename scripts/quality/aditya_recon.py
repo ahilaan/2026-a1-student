@@ -43,6 +43,10 @@ GFUN = {
     "1+lnx": lambda x: 1.0 + math.log(x),
     "sqrt": lambda x: math.sqrt(x),
     "1+0.5(x-1)": lambda x: 1.0 + 0.5 * (x - 1),
+    "x^.4": lambda x: x ** 0.4,
+    "x^.6": lambda x: x ** 0.6,
+    "1+.5lnx": lambda x: 1.0 + 0.5 * math.log(x),
+    "min2^.5": lambda x: min(x, 2) ** 0.5,
 }
 
 # config: (name, _LEAD_UPSTREAM_W, _LEAD_BONUS, g-key)
@@ -72,6 +76,17 @@ CONFIGS = {
         ("P2_tf_lin.5",     0.0, 0.003, "1+0.5(x-1)"),
         ("P2_tf_x_b.004",   0.0, 0.004, "x"),
         ("P2_tf_x_b.002",   0.0, 0.002, "x"),
+    ],
+    "p2b": [
+        ("B0",              0.0, 0.0,    None),
+        ("P1-A_membership", 0.0, 0.003,  None),
+        ("P2_sqrt",         0.0, 0.003,  "sqrt"),
+        ("P2_x^.4",         0.0, 0.003,  "x^.4"),
+        ("P2_x^.6",         0.0, 0.003,  "x^.6"),
+        ("P2_1+.5lnx",      0.0, 0.003,  "1+.5lnx"),
+        ("P2_min2^.5",      0.0, 0.003,  "min2^.5"),
+        ("P2_sqrt_b.0025",  0.0, 0.0025, "sqrt"),
+        ("P2_sqrt_b.0035",  0.0, 0.0035, "sqrt"),
     ],
 }
 
@@ -146,16 +161,24 @@ def run_configs(configs, tag):
     for n in DS:
         tf_map = None
         for nm, uw, fb, g in configs:
+            # g of form "mode:<key>" -> exercise the PERSISTED LEADI4 path
+            # (_LEAD_TF_MODE set before load_index); else inject a tf map.
+            persist = isinstance(g, str) and g.startswith("mode:")
             R._LEAD_UPSTREAM_W = uw
             R._LEAD_BONUS = fb
+            R._LEAD_TF_MODE = g[5:] if persist else None
             R.load_index(str(INDEX_ROOT / INDEX_DIR[n]))
-            if need_tf and tf_map is None:
-                tf_map = _lead_tf_map(R._INDEX._cpp, _corpus(n))
-                nrep = sum(len(v) for v in tf_map.values())
-                print(f"    [{n}] lead-tf: {len(tf_map)} docs have a repeated lead term "
-                      f"({nrep} term-slots)", flush=True)
-            R._LEAD_TF = tf_map if g is not None else {}
-            R._LEAD_TF_G = GFUN[g]
+            R._LEAD_TF_MODE = None
+            if persist:
+                pass  # load_index already filled _LEAD_TF / _LEAD_TF_G
+            else:
+                if need_tf and tf_map is None:
+                    tf_map = _lead_tf_map(R._INDEX._cpp, _corpus(n))
+                    nrep = sum(len(v) for v in tf_map.values())
+                    print(f"    [{n}] lead-tf: {len(tf_map)} docs have a repeated lead term "
+                          f"({nrep} term-slots)", flush=True)
+                R._LEAD_TF = tf_map if g is not None else {}
+                R._LEAD_TF_G = GFUN.get(g)
             run = {qid: R.retrieve(t, 10) for qid, t in queries_c[n]}
             ev = evaluate_run(run, qrels_c[n], k=10)
             ndcg[nm][n] = ev["aggregate"]["ndcg@10"]
@@ -193,14 +216,35 @@ def run_configs(configs, tag):
         {nm: {n: round(ndcg[nm][n], 5) for n in DS} for nm, *_ in configs}, indent=1) + "\n")
 
 
+def build_tf():
+    """Rewrite every generalization lead.bin as LEADI4 (2-bit title tf)."""
+    from submission import lead_index
+    R._LEAD_BONUS = 1.0
+    for n in DS:
+        idir = INDEX_ROOT / INDEX_DIR[n]
+        R.load_index(str(idir))
+        cpp = R._INDEX._cpp
+        cpp.ensure_term_ids(); cpp.ensure_forward_index()
+        toks = cpp.capture_lead_tokens(_corpus(n), 12)
+        rows = lead_index.lead_sets(toks, cpp, 12, 8)
+        blob = lead_index.encode(rows, cpp, with_tf=True)
+        lead_index.save(blob, str(idir / lead_index.NAME))
+        ndoc = sum(1 for r in rows if any(tf >= 2 for _, tf in r))
+        print(f"  [{n:18s}] LEADI4  {len(rows)} docs  {ndoc} with a repeated lead term  "
+              f"{len(blob)} B", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--configs", default="")
     ap.add_argument("--bm25-dist", action="store_true")
-    ap.add_argument("--extra", default="", help="ad-hoc configs: name:uw:fb,name:uw:fb")
+    ap.add_argument("--build-tf", action="store_true")
+    ap.add_argument("--extra", default="", help="ad-hoc configs: name:uw:fb[:g]")
     a = ap.parse_args()
     if a.bm25_dist:
         bm25_dist()
+    if a.build_tf:
+        build_tf()
     if a.configs or a.extra:
         cfgs = list(CONFIGS.get(a.configs, []))
         for spec in [s for s in a.extra.split(",") if s]:

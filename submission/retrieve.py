@@ -221,13 +221,26 @@ _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled
 _LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for the upstream bonus)
 _IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
-# --- PHASE 2 research hook (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): when
-# non-empty, weight each lead term's contribution to the final bonus by
-# g(min(tf_in_first_12_tokens, 3)) instead of a flat 1. _LEAD_TF_G(1) must
-# be 1 so tf==1 (the common case) reproduces LEADI3 membership exactly.
-# Injected by the research harness only; NOT persisted, NOT on any ship path.
-_LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}
-_LEAD_TF_G = None         # callable int->float, or None (== membership)
+# --- PHASE 2 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): saturated title TF.
+# When _LEAD_TF_MODE is set, build_index() persists a 2-bit
+# min(tf_in_first_12_tokens, 3) per lead term (LEADI4), load_index() fills
+# _LEAD_TF, and _lead_bonus() weights each lead term's contribution by
+# _LEAD_TF_MODE's g(tf). g(1) == 1 so a doc whose every lead term has tf==1
+# (the common case) is byte-identical to LEADI3 membership -- and
+# _LEAD_TF_MODE = None reproduces LEADI3 exactly (no LEADI4, no lookup).
+# Phase 2b: √x / min(2)^½ / 1+½ln x all give ~the same small gain; the
+# useful signal is essentially the 1-bit "this lead term repeats".
+_TF_G = {
+    None: None,
+    "repeat_sqrt2": lambda tf: 1.0 if tf < 2 else 1.4142135623730951,
+    "sqrt": lambda tf: min(tf, 3) ** 0.5,
+    "x^.4": lambda tf: min(tf, 3) ** 0.4,
+    "1+.5lnx": lambda tf: 1.0 + 0.5 * math.log(min(tf, 3)),
+}
+_LEAD_TF_MODE = "repeat_sqrt2"   # key into _TF_G; None = LEADI3 membership (frozen)
+
+_LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}; from LEADI4 or a research inject
+_LEAD_TF_G = None         # resolved g callable (set from _LEAD_TF_MODE at load, or injected)
 
 
 # Name of the single persisted artifact build_index() leaves in index_dir.
@@ -266,7 +279,8 @@ def build_index(corpus_path: str, index_dir: str) -> None:
             index._cpp.ensure_forward_index()
             lead_tokens = index._cpp.capture_lead_tokens(corpus_path, _LEAD_WINDOW)
             lead_index.save(
-                lead_index.build(lead_tokens, index._cpp, _LEAD_WINDOW, _LEAD_TOPK),
+                lead_index.build(lead_tokens, index._cpp, _LEAD_WINDOW, _LEAD_TOPK,
+                                 with_tf=bool(_LEAD_TF_MODE)),
                 os.path.join(staging, lead_index.NAME))
         index_pack.pack(staging, os.path.join(index_dir, _PACK))
     finally:
@@ -281,10 +295,13 @@ def load_index(index_dir: str) -> None:
     C++ loader reads fully into RAM (nothing is mmap'd), so the scratch dir
     is deleted immediately after. Falls back to reading `index_dir`
     directly if it already holds the raw v4 files (older indexes / tests)."""
-    global _INDEX, _LEAD, _LEAD_ROWS
+    global _INDEX, _LEAD, _LEAD_ROWS, _LEAD_TF, _LEAD_TF_G
     _IDF_CACHE.clear()
     _LEAD = {}
     _LEAD_ROWS = []
+    _LEAD_TF = {}
+    _LEAD_TF_G = _TF_G.get(_LEAD_TF_MODE)
+    _lead_tf_rows = []
     lead_active = bool(_LEAD_BONUS) or bool(_LEAD_UPSTREAM_W)
     pack_path = os.path.join(index_dir, _PACK)
     if os.path.isfile(pack_path):
@@ -295,20 +312,26 @@ def load_index(index_dir: str) -> None:
             if lead_active:
                 # normally folded into index.pack (build_index); also accept
                 # a lead.bin sitting next to the pack (test fixtures). The
-                # LEADI3 codec decodes forward-term ranks, so it needs the
-                # forward index -- lead_index.load_rows() triggers it.
-                _LEAD_ROWS = lead_index.load_rows(os.path.join(staging, lead_index.NAME), _INDEX._cpp) \
-                    or lead_index.load_rows(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+                # LEADI3/4 codec decodes forward-term ranks, so it needs the
+                # forward index -- lead_index.load_all() triggers it.
+                _LEAD_ROWS, _lead_tf_rows = lead_index.load_all(
+                    os.path.join(staging, lead_index.NAME), _INDEX._cpp)
+                if not _LEAD_ROWS:
+                    _LEAD_ROWS, _lead_tf_rows = lead_index.load_all(
+                        os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     else:
         _INDEX = InvertedIndex.load(index_dir)
         if lead_active:
-            _LEAD_ROWS = lead_index.load_rows(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+            _LEAD_ROWS, _lead_tf_rows = lead_index.load_all(
+                os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
     if _LEAD_ROWS:
+        ext = _INDEX._cpp.external_id
         if _LEAD_BONUS:
-            ext = _INDEX._cpp.external_id
             _LEAD = {ext(d): s for d, s in enumerate(_LEAD_ROWS)}
+            if _LEAD_TF_MODE and any(_lead_tf_rows):
+                _LEAD_TF = {ext(d): t for d, t in enumerate(_lead_tf_rows) if t}
         if _LEAD_UPSTREAM_W:
             _INDEX._cpp.set_lead_terms([sorted(s) for s in _LEAD_ROWS])
     bm25.build(_INDEX)

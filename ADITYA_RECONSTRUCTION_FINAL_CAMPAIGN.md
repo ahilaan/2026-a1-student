@@ -244,17 +244,122 @@ tiny grid of `g` (e.g. g(x)=x, g(x)=1+ln x, g(x)=sqrt(x)).
 
 Tested first with harness-injected tf (no persisted-format change) —
 `capture_lead_tokens` already returns the token list, so tf is a
-`Counter` over the first 12 tokens.
+`Counter` over the first 12 tokens. `retrieve._LEAD_TF` / `_LEAD_TF_G`
+research hooks; `g(1)==1` so tf==1 docs are byte-identical to LEADI3.
 
-### Results
+**Repeated lead terms are common, not sparse**: 36% of TREC-COVID docs,
+55% of Touché, 30% of FiQA, 67% of SCIDOCS have ≥1 lead term with tf≥2.
+
+**P2, Δ nDCG@10 vs B0** (final-position, `_LEAD_BONUS` as noted):
+
+| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg | MAP_eq | cat20 | Ad-dist |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **P1-A** membership | +0.0013 | +0.0095 | −0.0127 | +0.0046 | +0.0020 | +0.0006 | +0.0042 | +0.0095 | −0.0028 | 0.4204 | 0.2052 | 31 | 0.0574 |
+| P2 g=x (linear) | +0.0040 | **−0.0041** | −0.0134 | +0.0004 | +0.0017 | +0.0003 | +0.0070 | +0.0104 | −0.0063 | 0.4185 | 0.2035 | 44 | 0.0612 |
+| P2 g=1+ln x | +0.0019 | +0.0015 | −0.0126 | +0.0034 | +0.0016 | 0.0 | +0.0061 | +0.0099 | −0.0052 | 0.4193 | 0.2046 | 39 | **0.0539** |
+| **P2 g=√x** b=.003 | +0.0024 | **+0.0124** | −0.0129 | **+0.0057** | +0.0013 | +0.0004 | +0.0052 | +0.0097 | **−0.0016** | **0.4211** | **0.2057** | 33 | 0.0585 |
+| P2 g=1+.5(x−1) | +0.0018 | +0.0096 | −0.0130 | +0.0049 | +0.0012 | +0.0003 | +0.0056 | +0.0103 | −0.0032 | 0.4205 | 0.2052 | 34 | 0.0578 |
+| P2 g=x b=.004 | +0.0057 | **−0.0157** | −0.0189 | −0.0025 | +0.0016 | +0.0009 | +0.0076 | +0.0089 | −0.0070 | 0.4160 | 0.2011 | 62 | 0.0780 |
+| P2 g=x b=.002 | −0.0015 | +0.0022 | −0.0113 | +0.0025 | +0.0006 | +0.0002 | +0.0052 | +0.0075 | −0.0046 | 0.4187 | 0.2049 | 31 | 0.0577 |
+
+**MEASURED FACT — saturated title-tf with a GENTLE sub-linear weighting
+is a small real gain over membership; a strong weighting is a loss.**
+- `g=√(min(tf,3))` at the same `_LEAD_BONUS=0.003`: eqavg 0.4211 (+0.0007
+  over P1-A, +0.0020 over B0), Touché **0.4633 — above Aditya's 0.4533**,
+  FiQA best, CACM regression halved (−0.0016 vs −0.0028), MAP_eq back to
+  B0 (0.2057 vs P1-A 0.2052), cat20 33 ≈ P1-A.
+- `g=x` (linear) *hurts* Touché (−0.0041) — over-weights generic repeats.
+- SciFact stays −0.013 regardless (the tf signal doesn't touch that loss).
+
+**INFERENCE.** A query term that repeats in the first 12 tokens is a
+weak-but-genuine "this is the document's topic" signal; √-damped it
+sharpens the lead bonus without letting a spammy repeat dominate. This is
+the one place binary membership was measurably "too coarse" (the Phase 2
+gate). Refining `g` around √x and the bonus scale next (`p2b`); if the
+gain survives, persist a 2-bit tf per lead term (LEADI4).
+
+### Results — p2b (g refinement), Δ nDCG@10 vs B0
+
+| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg | MAP_eq | cat20 | Ad-dist |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| P1-A membership | +0.0013 | +0.0095 | −0.0127 | +0.0046 | +0.0020 | +0.0006 | +0.0042 | +0.0095 | −0.0028 | 0.4204 | 0.2052 | 31 | 0.0574 |
+| P2 √x | +0.0024 | **+0.0124** | −0.0129 | +0.0057 | +0.0013 | +0.0004 | +0.0052 | +0.0097 | **−0.0016** | **0.4211** | **0.2057** | 33 | 0.0585 |
+| P2 x^0.4 | +0.0031 | +0.0113 | −0.0125 | +0.0057 | +0.0010 | +0.0004 | +0.0050 | +0.0093 | **−0.0002** | 0.4210 | 0.2056 | 33 | **0.0558** |
+| P2 x^0.6 | +0.0018 | +0.0100 | −0.0130 | +0.0049 | +0.0015 | +0.0003 | +0.0053 | **+0.0107** | −0.0033 | 0.4206 | 0.2052 | 34 | 0.0576 |
+| P2 1+½ln x | +0.0031 | +0.0112 | −0.0125 | **+0.0058** | +0.0009 | +0.0004 | +0.0052 | +0.0101 | −0.0017 | **0.4211** | **0.2057** | 33 | 0.0567 |
+| **P2 min(2)^½** | +0.0022 | +0.0119 | −0.0129 | +0.0058 | +0.0012 | +0.0004 | +0.0056 | +0.0096 | −0.0016 | **0.4211** | **0.2057** | 33 | 0.0588 |
+| P2 √x b=.0025 | +0.0008 | +0.0080 | −0.0115 | +0.0055 | +0.0003 | +0.0004 | +0.0047 | +0.0084 | −0.0001 | 0.4202 | 0.2054 | **28** | 0.0552 |
+| P2 √x b=.0035 | +0.0029 | +0.0003 | −0.0141 | +0.0049 | +0.0020 | +0.0004 | +0.0057 | **+0.0123** | −0.0004 | 0.4193 | 0.2043 | 35 | **0.0470** |
+
+**MEASURED FACT.**
+- Five gentle g's (√x, x^0.4, x^0.6, 1+½ln x, **min(2)^½**) all land
+  eqavg 0.4206–0.4211 at `_LEAD_BONUS = 0.003` — a **+0.0006…+0.0007 over
+  P1-A / +0.0015…+0.0020 over B0** gain, with **MAP restored to B0's
+  0.2057** (P1-A 0.2052), CACM regression cut to −0.0016 (P1-A −0.0028),
+  Touché ≥ Aditya, FiQA/SCIDOCS up, cat20 ≈ P1-A, SciFact unchanged.
+- **`min(2)^½` is tied for best** — i.e. the useful signal is the 1-bit
+  "does this lead term repeat in the first 12 tokens", not tf=2-vs-3.
+- Linear `g=x` and `b≥0.0035` over-weight repeats and lose Touché.
+- `√x b=.0035` gives the best fingerprint match (0.0470) at the cost of
+  Touché — a diagnostic point, not a candidate.
+
+**PHASE 2 VERDICT: title-tf (as a √-damped 1-bit repeat flag, bonus
+0.003) is a small real improvement over membership — persist it.** Store
+2 bits/lead-term (LEADI4; `min(tf,3)` — keeps the option open) but score
+with `min(tf,2)^½`. New best-offline candidate:
+`_LEAD_BONUS=0.003, _LEAD_TF_MODE=repeat_sqrt2`.
+
+### LEADI4 persisted candidate — real build
 
 _(pending)_
 
 ---
 
-## PHASE 3 — BM25+ + upstream title as the first pass feeding feedback   _(gated)_
-## PHASE 4 — raw vs softmax feedback weighting after the correct first pass  _(gated)_
-## PHASE 5 — Aditya-style score-level BM25/RM3 mixing   _(gated)_
+## PHASE 3 — BM25+ + upstream title as the first pass feeding feedback
+
+**HYPOTHESIS.** P1 showed title-upstream costs Touché *in B0's plain-Okapi
+first pass*. Aditya's first pass is **BM25+** (flat `δ·idf` lower bound
+per matched term). BM25+ lifts short/tail docs; combined with the
+upstream title bonus it may seat a better feedback set (title-relevant
+*and* not length-penalised) and remove the Touché cost.
+
+**BASE**: `student-aditya-recon`. **ONLY VARIABLE**: `bmp_delta` on the
+first-pass BM25 that feeds feedback selection (`feedback_set` only — the
+final RM3/PRF2 expansion rescore stays plain BM25), δ ∈ {0.25, 0.5, 1.0},
+crossed with the least-bad P1 upstream weights (u1.0, u2.0) and the P1-A
+final bonus. **HELD CONSTANT**: everything else (F/M/λ/μ, RRF, analyzer).
+
+Note the earlier forensics "Phase D" put δ on first pass *and* both
+rescore passes *and* the BM25 anchor with **no** title signal and it was
+monotone-negative — this is the narrower, title-paired test the brief
+asks for, not a repeat.
+
+C++: `prf2_rm3_fusion_score` gains `double bmp_delta` → threaded only into
+the `feedback_set` call (the `plus_delta` plumbing already exists from the
+forensics commit; δ==0 is bit-identical).
+
+### Results
+_(pending Phase 2)_
+
+## PHASE 4 — raw vs softmax feedback weighting after the correct first pass
+
+**HYPOTHESIS (the campaign's core).** Aditya weights feedback docs by
+`w_i = s_i / Σ_j s_j` (raw first-pass score), NOT softmax. Earlier tests
+of raw weighting were on an *incomplete* first pass; the only allowed
+retest is on the best Phase-3 first pass (BM25(+) + upstream title). Raw
+weighting may only behave when the score distribution has Aditya's
+ingredients.
+
+**BASE**: best Phase 3 config. **ONLY VARIABLE**: RM3 feedback-doc
+posterior — current softmax `exp((s_i-s_max)/temp)` vs
+`max(s_i,0)/Σ max(s_j,0)`. **HELD CONSTANT**: F, M, λ, μ, δ, upstream w,
+everything. (`r_rank_weight` already switches the posterior; add a raw
+mode, or reuse `rm3_lab posterior_mode 3` semantics inside the fusion.)
+
+### Results
+_(pending)_
+
+## PHASE 5 — Aditya-style score-level BM25/RM3 mixing   _(gated on 1–4)_
 ## PHASE 6 — analyzer deltas (query stopwords)   _(lowest priority)_
 
 ---

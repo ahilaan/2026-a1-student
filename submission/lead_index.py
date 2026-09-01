@@ -25,24 +25,31 @@ Two things changed vs the first cut (LEADI2):
     set. The rare doc whose lead token got truncated by the 512-char cap
     to something not in its forward list is escaped as `F + term_id`.
 
-On-disk (LEADI3, raw -- index_pack.py LZMA-compresses it):
-  magic b"LEADI3"
+On-disk (raw -- index_pack.py LZMA-compresses it):
+  magic b"LEADI3" (membership) or b"LEADI4" (+ 2-bit saturated title tf)
   varint N                               document count
   per document, internal-id (corpus) order:
     varint k
     k x varint(entry - prev_entry)       entries ascending, where entry is
       r                if the lead term is this doc's r-th forward term
       F + term_id      otherwise (F = doc's distinct-term count)
+    [LEADI4 only] ceil(k/4) bytes         k little-endian 2-bit codes
+      code = min(tf_in_first_12_tokens, 3) - 1  in {0,1,2}, in `entry` order
+
+LEADI4 decodes to the exact same membership sets as LEADI3 (the tf bytes
+are additive), so the ranking hash is unchanged unless retrieve() opts in
+to the tf weighting (_LEAD_TF_MODE). ADITYA_RECONSTRUCTION Phase 2.
 """
 from __future__ import annotations
 
 import gzip
 import io
 import os
-from typing import Callable, Dict, FrozenSet, List
+from typing import Callable, Dict, FrozenSet, List, Optional
 
 NAME = "lead.bin"
 _MAGIC = b"LEADI3"
+_MAGIC4 = b"LEADI4"
 _EMPTY: FrozenSet[int] = frozenset()
 
 
@@ -66,59 +73,79 @@ def _rv(data: bytes, pos: int):
         shift += 7
 
 
-def lead_sets(lead_tokens: List[List[str]], cpp, window: int, top_k: int) -> List[FrozenSet[int]]:
-    """Per internal doc id -> frozenset(term_id): the top-`top_k` (by IDF)
-    analysed term ids among the first `window` lead tokens. This is exactly
-    the set retrieve()'s _lead_bonus() scores against; encode()/decode()
-    are a lossless re-encoding of it."""
+def lead_sets(lead_tokens: List[List[str]], cpp, window: int, top_k: int
+              ) -> List[List]:
+    """Per internal doc id: the top-`top_k` (by IDF) analysed term ids among
+    the first `window` lead tokens, as a list of (term_id, tf) with tf =
+    count of that token in the first `window` (>=1). frozenset(term_id) of
+    this is exactly what retrieve()'s _lead_bonus() scores against."""
     cpp.ensure_term_ids()
     tid: Callable[[str], int] = cpp.term_id_for
     idf: Callable[[int], float] = cpp.term_idf
-    out: List[FrozenSet[int]] = []
+    out: List[List] = []
     for toks in lead_tokens:
-        seen = list(dict.fromkeys(toks[:window]))
+        w = toks[:window]
+        seen = list(dict.fromkeys(w))
         ids = [i for i in (tid(t) for t in seen) if i >= 0]
         if top_k and len(ids) > top_k:
             ids = sorted(ids, key=idf, reverse=True)[:top_k]
-        out.append(frozenset(ids))
+        idset = set(ids)
+        tf = {}
+        for t in w:
+            i = tid(t)
+            if i in idset:
+                tf[i] = tf.get(i, 0) + 1
+        out.append([(i, tf[i]) for i in ids])
     return out
 
 
-def encode(sets: List[FrozenSet[int]], cpp) -> bytes:
+def _membership(rows: List[List]) -> List[FrozenSet[int]]:
+    return [frozenset(i for i, _tf in r) for r in rows]
+
+
+def encode(rows: List[List], cpp, with_tf: bool = False) -> bytes:
+    """rows: per-doc [(term_id, tf)]. with_tf=False -> LEADI3 (membership
+    only, byte-identical to the frozen codec). with_tf=True -> LEADI4."""
     cpp.ensure_forward_index()
     buf = io.BytesIO()
-    buf.write(_MAGIC)
-    _wv(buf, len(sets))
+    buf.write(_MAGIC4 if with_tf else _MAGIC)
+    _wv(buf, len(rows))
     fwd_ids = cpp.forward_term_ids
-    for d, s in enumerate(sets):
-        if not s:
+    for d, r in enumerate(rows):
+        if not r:
             _wv(buf, 0)
             continue
         fwd = fwd_ids(d)
-        rank = {t: r for r, t in enumerate(fwd)}
+        rank = {t: rr for rr, t in enumerate(fwd)}
         f = len(fwd)
-        entries = sorted(rank[i] if i in rank else f + i for i in s)
-        _wv(buf, len(entries))
+        pairs = sorted(((rank[i] if i in rank else f + i), min(tf, 3) - 1) for i, tf in r)
+        _wv(buf, len(pairs))
         prev = 0
-        for e in entries:
+        for e, _c in pairs:
             _wv(buf, e - prev)
             prev = e
+        if with_tf:
+            packed = bytearray((len(pairs) + 3) // 4)
+            for j, (_e, c) in enumerate(pairs):
+                packed[j >> 2] |= (c & 3) << ((j & 3) * 2)
+            buf.write(packed)
     return buf.getvalue()
 
 
-def decode_rows(data: bytes, cpp) -> List[FrozenSet[int]]:
-    """Per internal doc id (0..N-1), the lead term-id set. [] on bad magic."""
-    if data[:len(_MAGIC)] != _MAGIC:
-        return []
+def _decode(data: bytes, cpp):
+    """-> (rows: List[List[(term_id, tf)]], has_tf: bool). [] on bad magic."""
+    has_tf = data[:len(_MAGIC4)] == _MAGIC4
+    if not has_tf and data[:len(_MAGIC)] != _MAGIC:
+        return [], False
     cpp.ensure_forward_index()
     pos = len(_MAGIC)
     count, pos = _rv(data, pos)
     fwd_ids = cpp.forward_term_ids
-    rows: List[FrozenSet[int]] = []
+    rows = []
     for d in range(count):
         k, pos = _rv(data, pos)
         if not k:
-            rows.append(_EMPTY)
+            rows.append([])
             continue
         entries = []
         prev = 0
@@ -126,10 +153,32 @@ def decode_rows(data: bytes, cpp) -> List[FrozenSet[int]]:
             delta, pos = _rv(data, pos)
             prev += delta
             entries.append(prev)
+        codes = [0] * k
+        if has_tf:
+            nb = (k + 3) // 4
+            blk = data[pos:pos + nb]
+            pos += nb
+            for j in range(k):
+                codes[j] = (blk[j >> 2] >> ((j & 3) * 2)) & 3
         fwd = fwd_ids(d)
         f = len(fwd)
-        rows.append(frozenset(fwd[e] if e < f else e - f for e in entries))
-    return rows
+        rows.append([(fwd[e] if e < f else e - f, c + 1) for e, c in zip(entries, codes)])
+    return rows, has_tf
+
+
+def decode_rows(data: bytes, cpp) -> List[FrozenSet[int]]:
+    """Per internal doc id (0..N-1), the lead term-id set (membership)."""
+    return _membership(_decode(data, cpp)[0])
+
+
+def decode_tf_rows(data: bytes, cpp) -> List[Dict[int, int]]:
+    """Per internal doc id, {term_id -> tf} for lead terms with tf>=2 (tf==1
+    is the g(1)==1 default in retrieve._lead_bonus). Empty everywhere for a
+    LEADI3 (membership-only) file."""
+    rows, has_tf = _decode(data, cpp)
+    if not has_tf:
+        return [{} for _ in rows]
+    return [{i: tf for i, tf in r if tf >= 2} for r in rows]
 
 
 def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
@@ -137,9 +186,10 @@ def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
     return {ext(d): s for d, s in enumerate(decode_rows(data, cpp))}
 
 
-def build(lead_tokens: List[List[str]], cpp, window: int, top_k: int) -> bytes:
+def build(lead_tokens: List[List[str]], cpp, window: int, top_k: int,
+          with_tf: bool = False) -> bytes:
     """Capture-side entrypoint: lead_tokens from Index.capture_lead_tokens()."""
-    return encode(lead_sets(lead_tokens, cpp, window, top_k), cpp)
+    return encode(lead_sets(lead_tokens, cpp, window, top_k), cpp, with_tf)
 
 
 def save(blob: bytes, path: str) -> None:
@@ -170,3 +220,13 @@ def load(path: str, cpp) -> Dict[str, FrozenSet[int]]:
 def load_rows(path: str, cpp) -> List[FrozenSet[int]]:
     """Internal-doc-id-ordered lead sets (for Index.set_lead_terms)."""
     return decode_rows(_read(path), cpp)
+
+
+def load_all(path: str, cpp):
+    """(membership_rows, tf_rows) in internal-doc-id order, decoding the
+    file once. tf_rows is all-empty for a LEADI3 (membership-only) file."""
+    data = _read(path)
+    rows, has_tf = _decode(data, cpp)
+    mem = _membership(rows)
+    tf = [{i: t for i, t in r if t >= 2} for r in rows] if has_tf else [{} for _ in rows]
+    return mem, tf
