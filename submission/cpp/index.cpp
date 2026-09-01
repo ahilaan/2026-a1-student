@@ -358,6 +358,22 @@ size_t find_field_value_start(std::string_view line, std::string_view key) {
     return pos;
 }
 
+// Truncate `s` (valid UTF-8) to at most `max_cp` Unicode codepoints, in
+// place -- matches Python's str[:max_cp] on the decoded corpus text
+// (submission/lead_index.py's _PREFIX_CHARS). NOT inert: on touche-v2 /
+// fiqa a few docs' first `window` tokens span past 512 chars.
+void truncate_codepoints(std::string& s, size_t max_cp) {
+    size_t i = 0, cp = 0;
+    while (i < s.size() && cp < max_cp) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t adv = c < 0x80 ? 1 : c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (i + adv > s.size()) adv = s.size() - i;
+        i += adv;
+        ++cp;
+    }
+    s.resize(i);
+}
+
 } // namespace
 
 void InvertedIndex::finalize_from_building(std::unordered_map<std::string, std::vector<Posting>>& building,
@@ -600,7 +616,8 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
                            const std::vector<std::string>& texts,
                            bool remove_stopwords, bool stem, bool capture_positions,
                            bool emit_compounds, bool drop_compound_digits,
-                           bool extract_aliases, uint32_t alias_min_support) {
+                           bool extract_aliases, uint32_t alias_min_support,
+                           uint32_t capture_lead_window) {
     if (doc_ids.size() != texts.size())
         throw std::invalid_argument("InvertedIndex::build: doc_ids and texts must be the same length");
 
@@ -625,11 +642,21 @@ void InvertedIndex::build(const std::vector<std::string>& doc_ids,
     std::unordered_map<std::string, std::vector<uint32_t>> local_positions;
     StemCache stem_cache;
 
+    lead_tokens_captured_.clear();
+    if (capture_lead_window) lead_tokens_captured_.reserve(N_);
+
     for (uint32_t doc = 0; doc < N_; ++doc) {
         std::vector<std::string> tokens = tokenize(texts[doc], cfg_, &stem_cache);
         doc_len_[doc] = static_cast<uint32_t>(tokens.size());
         total_tokens += tokens.size();
         if (extract_aliases) scan_acronyms(texts[doc], alias_votes);
+        if (capture_lead_window) {
+            std::string prefix = texts[doc];
+            truncate_codepoints(prefix, 512);
+            std::vector<std::string> lt = tokenize(prefix, cfg_, &stem_cache);
+            if (lt.size() > capture_lead_window) lt.resize(capture_lead_window);
+            lead_tokens_captured_.push_back(std::move(lt));
+        }
 
         accumulate_document(tokens, local_tf, capture_positions ? &local_positions : nullptr);
 
@@ -765,20 +792,25 @@ struct DocShard {
     std::unordered_map<std::string, std::vector<Posting>> building;
     std::unordered_map<std::string, std::vector<uint32_t>> building_positions;
     std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
+    std::vector<std::vector<std::string>> lead_tokens;  // systems Phase 1: first-`window` analysed tokens per doc
     std::exception_ptr error;
 };
 
 // Process corpus lines [begin, end) (blank lines already filtered out of
 // `spans`) into `shard`, assigning doc id chunk_start+i to spans[begin+i].
+// lead_window > 0 additionally captures each doc's first `lead_window`
+// analysed tokens of its first 512 codepoints (== capture_lead_shard),
+// from the SAME analysis pass -- no corpus re-stream.
 void build_shard(const char* corpus, const std::vector<LineSpan>& spans, size_t begin, size_t end,
                   uint32_t chunk_start, const AnalyzerConfig& cfg, bool capture_positions, bool extract_aliases,
-                  DocShard& shard) {
+                  uint32_t lead_window, DocShard& shard) {
     try {
         StemCache stem_cache;
         std::unordered_map<std::string, uint32_t> local_tf;
         std::unordered_map<std::string, std::vector<uint32_t>> local_positions;
         shard.external_ids.reserve(end - begin);
         shard.doc_len.reserve(end - begin);
+        if (lead_window) shard.lead_tokens.reserve(end - begin);
         for (size_t li = begin; li < end; ++li) {
             const std::string_view line(corpus + spans[li].first, static_cast<size_t>(spans[li].second));
             size_t id_val_pos = find_field_value_start(line, "doc_id");
@@ -795,6 +827,13 @@ void build_shard(const char* corpus, const std::vector<LineSpan>& spans, size_t 
             shard.doc_len.push_back(static_cast<uint32_t>(tokens.size()));
             shard.total_tokens += tokens.size();
             if (extract_aliases) scan_acronyms(text, shard.alias_votes);
+            if (lead_window) {
+                std::string prefix = text;
+                truncate_codepoints(prefix, 512);
+                std::vector<std::string> lt = tokenize(prefix, cfg, &stem_cache);
+                if (lt.size() > lead_window) lt.resize(lead_window);
+                shard.lead_tokens.push_back(std::move(lt));
+            }
 
             accumulate_document(tokens, local_tf, capture_positions ? &local_positions : nullptr);
             const uint32_t doc = chunk_start + static_cast<uint32_t>(li - begin);
@@ -816,7 +855,8 @@ void build_shard(const char* corpus, const std::vector<LineSpan>& spans, size_t 
 
 void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
                                      bool capture_positions, bool emit_compounds, bool drop_compound_digits,
-                                     bool extract_aliases, uint32_t alias_min_support) {
+                                     bool extract_aliases, uint32_t alias_min_support,
+                                     uint32_t capture_lead_window) {
     cfg_.remove_stopwords = remove_stopwords;
     cfg_.stem = stem;
     cfg_.emit_compounds = emit_compounds;
@@ -866,14 +906,15 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
     for (unsigned t = 0; t < nthreads; ++t) bound[t + 1] = D * (t + 1) / nthreads;
 
     if (nthreads == 1) {
-        build_shard(corpus.data, spans, 0, D, 0, cfg_, capture_positions, extract_aliases, shards[0]);
+        build_shard(corpus.data, spans, 0, D, 0, cfg_, capture_positions, extract_aliases,
+                    capture_lead_window, shards[0]);
     } else {
         std::vector<std::thread> pool;
         pool.reserve(nthreads);
         for (unsigned t = 0; t < nthreads; ++t)
             pool.emplace_back(build_shard, corpus.data, std::cref(spans), bound[t], bound[t + 1],
                               static_cast<uint32_t>(bound[t]), std::cref(cfg_), capture_positions,
-                              extract_aliases, std::ref(shards[t]));
+                              extract_aliases, capture_lead_window, std::ref(shards[t]));
         for (auto& th : pool) th.join();
     }
     for (auto& sh : shards)
@@ -892,11 +933,15 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
     std::unordered_map<std::string, std::unordered_map<std::string, uint32_t>> alias_votes;
     external_ids.reserve(D);
     doc_len.reserve(D);
+    lead_tokens_captured_.clear();
+    if (capture_lead_window) lead_tokens_captured_.reserve(D);
     uint64_t total_tokens = 0;
     for (auto& sh : shards) {
         for (auto& id : sh.external_ids) external_ids.push_back(std::move(id));
         doc_len.insert(doc_len.end(), sh.doc_len.begin(), sh.doc_len.end());
         total_tokens += sh.total_tokens;
+        if (capture_lead_window)
+            for (auto& lt : sh.lead_tokens) lead_tokens_captured_.push_back(std::move(lt));
         for (auto& kv : sh.building) {
             auto& dst = building[kv.first];
             if (dst.empty()) dst = std::move(kv.second);
@@ -921,6 +966,7 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
         decltype(sh.alias_votes)().swap(sh.alias_votes);
         std::vector<std::string>().swap(sh.external_ids);
         std::vector<uint32_t>().swap(sh.doc_len);
+        std::vector<std::vector<std::string>>().swap(sh.lead_tokens);
     }
     prof.tick(prof.accum_s);
 
@@ -936,23 +982,6 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
 }
 
 namespace {
-// Truncate `s` (valid UTF-8) to at most `max_cp` Unicode codepoints, in
-// place -- matches Python's str[:max_cp] on the decoded corpus text, which
-// is how the lead window was originally defined (submission/lead_index.py's
-// _PREFIX_CHARS). The 512-cp cap is not inert: on touche-v2 / fiqa a
-// handful of docs have their first `window` tokens span past 512 chars.
-void truncate_codepoints(std::string& s, size_t max_cp) {
-    size_t i = 0, cp = 0;
-    while (i < s.size() && cp < max_cp) {
-        const unsigned char c = static_cast<unsigned char>(s[i]);
-        size_t adv = c < 0x80 ? 1 : c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-        if (i + adv > s.size()) adv = s.size() - i;
-        i += adv;
-        ++cp;
-    }
-    s.resize(i);
-}
-
 void capture_lead_shard(const char* corpus, const std::vector<LineSpan>& spans, size_t begin, size_t end,
                          const AnalyzerConfig& cfg, uint32_t window,
                          std::vector<std::vector<std::string>>& out, std::exception_ptr& err) {
@@ -1031,6 +1060,78 @@ std::vector<std::vector<std::string>> InvertedIndex::capture_lead_tokens(
     out.reserve(D);
     for (auto& part : parts)
         for (auto& row : part) out.push_back(std::move(row));
+    return out;
+}
+
+std::string InvertedIndex::build_lead_blob(uint32_t window, uint32_t top_k, bool with_tf) {
+    // Port of submission/lead_index.py lead_sets() + encode(), byte-for-byte.
+    // Consumes captured_lead_tokens() (from build with capture_lead_window).
+    if (lead_tokens_captured_.size() != N_)
+        throw std::runtime_error("InvertedIndex::build_lead_blob: no lead tokens captured "
+                                 "(pass capture_lead_window to build()/build_from_path())");
+    ensure_term_ids();
+    ensure_forward_index();
+    std::string out;
+    out.append(with_tf ? "LEADI4" : "LEADI3");
+    append_varint(out, N_);
+
+    std::vector<uint32_t> ids;                       // resolved, first-occurrence order, in-vocab
+    std::vector<std::pair<uint32_t, uint8_t>> pairs;  // (forward-rank-or-escape, 2-bit code)
+    for (uint32_t d = 0; d < N_; ++d) {
+        const std::vector<std::string>& wfull = lead_tokens_captured_[d];
+        const size_t wn = std::min<size_t>(wfull.size(), window);  // == toks[:window]
+        ids.clear();
+        // dedup on the surface string (first occurrence), then resolve to
+        // a term id, dropping OOV -- exactly list(dict.fromkeys(w)) then
+        // [i for i in map(term_id_for, seen) if i >= 0].
+        for (size_t a = 0; a < wn; ++a) {
+            bool dup = false;
+            for (size_t b = 0; b < a; ++b)
+                if (wfull[b] == wfull[a]) { dup = true; break; }
+            if (dup) continue;
+            auto it = term_to_id_.find(wfull[a]);
+            if (it != term_to_id_.end()) ids.push_back(it->second);
+        }
+        // top-k by IDF: stable (ties keep first-occurrence order), descending.
+        if (top_k && ids.size() > top_k) {
+            std::stable_sort(ids.begin(), ids.end(),
+                             [this](uint32_t x, uint32_t y) { return term_idf_[x] > term_idf_[y]; });
+            ids.resize(top_k);
+        }
+        if (ids.empty()) { append_varint(out, 0); continue; }
+
+        const std::pair<uint32_t, uint32_t>* frow = fwd_data_.data() + fwd_offsets_[d];
+        const std::pair<uint32_t, uint32_t>* fend = fwd_data_.data() + fwd_offsets_[d + 1];
+        const uint32_t F = static_cast<uint32_t>(fend - frow);
+        pairs.clear();
+        for (uint32_t id : ids) {
+            uint32_t tf = 0;
+            const std::string& s = id_to_term_[id];
+            for (size_t j = 0; j < wn; ++j)
+                if (wfull[j] == s) ++tf;
+            const uint8_t code = static_cast<uint8_t>(std::min<uint32_t>(tf, 3) - 1);
+            // forward rank of `id` in doc d's ascending-term-id forward row
+            const std::pair<uint32_t, uint32_t>* lb = std::lower_bound(
+                frow, fend, id,
+                [](const std::pair<uint32_t, uint32_t>& p, uint32_t v) { return p.first < v; });
+            const uint32_t entry = (lb != fend && lb->first == id)
+                                       ? static_cast<uint32_t>(lb - frow)
+                                       : F + id;  // escape (512-cap-truncated token not in the forward list)
+            pairs.emplace_back(entry, code);
+        }
+        std::sort(pairs.begin(), pairs.end());  // by entry (all distinct); == python sorted(tuples)
+        append_varint(out, static_cast<uint32_t>(pairs.size()));
+        uint32_t prev = 0;
+        for (const auto& pr : pairs) { append_varint(out, pr.first - prev); prev = pr.first; }
+        if (with_tf) {
+            const size_t nb = (pairs.size() + 3) / 4;
+            const size_t base = out.size();
+            out.resize(base + nb, '\0');
+            for (size_t j = 0; j < pairs.size(); ++j)
+                out[base + (j >> 2)] |= static_cast<char>((pairs[j].second & 3) << ((j & 3) * 2));
+        }
+    }
+    std::vector<std::vector<std::string>>().swap(lead_tokens_captured_);  // release
     return out;
 }
 

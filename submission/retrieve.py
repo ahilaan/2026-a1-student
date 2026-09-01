@@ -272,7 +272,11 @@ def build_index(corpus_path: str, index_dir: str) -> None:
     """
     os.makedirs(index_dir, exist_ok=True)
     index = InvertedIndex()
-    index.build_from_path(corpus_path, remove_stopwords=_ANALYZER_REMOVE_STOPWORDS, stem=_ANALYZER_STEM)
+    # capture_lead_window > 0 collects each doc's lead tokens during the one
+    # analysis pass that builds the index -- no second corpus stream, no
+    # re-tokenise (LEADI4_SYSTEMS_OPTIMIZATION_FINAL.md Phase 1).
+    index.build_from_path(corpus_path, remove_stopwords=_ANALYZER_REMOVE_STOPWORDS, stem=_ANALYZER_STEM,
+                          capture_lead_window=_LEAD_WINDOW if _LEAD_BONUS else 0)
 
     # Serialise the C++ v4 binary format to a scratch dir, then pack every
     # file it emitted into one compressed artifact. The scratch dir is
@@ -280,17 +284,13 @@ def build_index(corpus_path: str, index_dir: str) -> None:
     staging = tempfile.mkdtemp(prefix="spidx_build_")
     try:
         index.save(staging)
-        # Lead/title term sets (option 1). Folded into index.pack so the
-        # index-size metric still measures a single artifact. Skipped
-        # entirely when the bonus is disabled, so B0's index is unchanged.
+        # Lead/title term sets. Folded into index.pack so the index-size
+        # metric still measures a single artifact. Skipped entirely when
+        # the bonus is disabled, so B0's index is unchanged. lead_sets +
+        # encode are done in C++ (build_lead_blob, Phase 2).
         if _LEAD_BONUS:
-            index._cpp.ensure_term_ids()
-            index._cpp.ensure_forward_index()
-            lead_tokens = index._cpp.capture_lead_tokens(corpus_path, _LEAD_WINDOW)
-            lead_index.save(
-                lead_index.build(lead_tokens, index._cpp, _LEAD_WINDOW, _LEAD_TOPK,
-                                 with_tf=bool(_LEAD_TF_MODE)),
-                os.path.join(staging, lead_index.NAME))
+            blob = index._cpp.build_lead_blob(_LEAD_WINDOW, _LEAD_TOPK, bool(_LEAD_TF_MODE))
+            lead_index.save(blob, os.path.join(staging, lead_index.NAME))
         index_pack.pack(staging, os.path.join(index_dir, _PACK))
     finally:
         shutil.rmtree(staging, ignore_errors=True)

@@ -82,7 +82,8 @@ public:
                const std::vector<std::string>& texts,
                bool remove_stopwords, bool stem, bool capture_positions = false,
                bool emit_compounds = false, bool drop_compound_digits = false,
-               bool extract_aliases = false, uint32_t alias_min_support = 5);
+               bool extract_aliases = false, uint32_t alias_min_support = 5,
+               uint32_t capture_lead_window = 0);
 
     // Streams corpus_path directly (one JSON object per line, {"doc_id":
     // ..., "text": ...} — see data/README.md) and builds the index
@@ -95,7 +96,8 @@ public:
     void build_from_path(const std::string& corpus_path, bool remove_stopwords, bool stem,
                           bool capture_positions = false,
                           bool emit_compounds = false, bool drop_compound_digits = false,
-                          bool extract_aliases = false, uint32_t alias_min_support = 5);
+                          bool extract_aliases = false, uint32_t alias_min_support = 5,
+                          uint32_t capture_lead_window = 0);
 
     void save(const std::string& index_dir, bool with_positions = false) const;
     static InvertedIndex load(const std::string& index_dir);
@@ -203,12 +205,30 @@ public:
     // Lead/title capture (submission/lead_index.py): re-stream corpus_path
     // in C++ and return, per document in internal-id (corpus) order, the
     // first `window` analysed tokens of that document's first 512 Unicode
-    // codepoints -- exactly analyze(text[:512])[:window], but without the
-    // Python per-line json.loads + re-tokenise that dominated build time.
-    // Independent of the built index (only cfg_ is read), so a bug here
-    // cannot corrupt the inverted index. Threaded like build_from_path().
+    // codepoints -- exactly analyze(text[:512])[:window]. Standalone
+    // (re-tokenises); the SHIPPED build path instead passes
+    // capture_lead_window to build()/build_from_path() so the lead tokens
+    // fall out of the one analysis pass, and calls build_lead_blob().
     std::vector<std::vector<std::string>> capture_lead_tokens(const std::string& corpus_path,
                                                               uint32_t window) const;
+
+    // LEADI4 SYSTEMS PASS Phase 1+2: the lead token lists captured during
+    // build()/build_from_path() (capture_lead_window > 0), internal-id
+    // order. Empty unless capture was requested. Cleared by
+    // build_lead_blob().
+    const std::vector<std::vector<std::string>>& captured_lead_tokens() const {
+        return lead_tokens_captured_;
+    }
+
+    // LEADI4 SYSTEMS PASS Phase 2: the whole Python lead_index.lead_sets()
+    // + encode() ported to C++ -- dedup (first-occurrence), resolve to
+    // term ids (drop OOV), top-`top_k` by IDF (stable_sort, ties keep
+    // first-occurrence order), tf over the window, forward-rank, LEADI3/4
+    // serialisation. Operates on captured_lead_tokens(); releases them.
+    // Byte-identical to the Python codec (verified by the parity oracle
+    // test on all 9 collections). with_tf => LEADI4 (2-bit min(tf,3)
+    // codes); else LEADI3.
+    std::string build_lead_blob(uint32_t window, uint32_t top_k, bool with_tf);
 
     // Stable numeric term IDs + the per-term collection statistics the
     // weighted relevance-feedback models (custom_scorer.cpp's rm3_score /
@@ -331,7 +351,8 @@ private:
     mutable double ub_k1_ = -1.0, ub_b_ = -1.0;
     mutable std::vector<double> bm25_ub_;  // by term id
 
-    std::vector<std::vector<uint32_t>> lead_terms_;  // PHASE 1: per-doc sorted lead term ids
+    std::vector<std::vector<uint32_t>> lead_terms_;  // recon Phase 1: per-doc sorted lead term ids (upstream)
+    std::vector<std::vector<std::string>> lead_tokens_captured_;  // systems Phase 1: first-`window` analysed tokens per doc
 
     mutable bool term_ids_ready_ = false;
     mutable std::unordered_map<std::string, uint32_t> term_to_id_;

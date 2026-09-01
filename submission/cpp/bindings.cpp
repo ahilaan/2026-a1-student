@@ -102,13 +102,17 @@ PYBIND11_MODULE(_core, m) {
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
              py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
              py::arg("extract_aliases") = false, py::arg("alias_min_support") = 5,
+             py::arg("capture_lead_window") = 0,
              "Build the index in memory from parallel doc_id/text lists.")
         .def("build_from_path", &InvertedIndex::build_from_path, py::arg("corpus_path"),
              py::arg("remove_stopwords") = false, py::arg("stem") = false, py::arg("capture_positions") = false,
              py::arg("emit_compounds") = false, py::arg("drop_compound_digits") = false,
              py::arg("extract_aliases") = false, py::arg("alias_min_support") = 5,
+             py::arg("capture_lead_window") = 0,
              "Stream corpus_path directly in C++ and build the index -- Python never "
-             "materializes the corpus or copies it across the pybind11 boundary.")
+             "materializes the corpus or copies it across the pybind11 boundary. "
+             "capture_lead_window>0 also collects each doc's first N analysed lead tokens "
+             "from the same pass (see build_lead_blob).")
         .def("aliases", &InvertedIndex::aliases, "Corpus-derived acronym alias map (analyzed acronym -> phrase terms).")
         .def("save", &InvertedIndex::save, py::arg("index_dir"), py::arg("with_positions") = false,
              "Persist the index to index_dir (see index.h for the on-disk layout).")
@@ -136,6 +140,14 @@ PYBIND11_MODULE(_core, m) {
              "captured in C++ instead of a Python json.loads + re-tokenise pass.")
         .def("forward_term_ids", &InvertedIndex::forward_term_ids, py::arg("internal_id"),
              "A document's distinct term ids, ascending. Needs ensure_forward_index().")
+        .def("build_lead_blob",
+             [](InvertedIndex& idx, uint32_t window, uint32_t top_k, bool with_tf) {
+                 return py::bytes(idx.build_lead_blob(window, top_k, with_tf));
+             },
+             py::arg("window"), py::arg("top_k"), py::arg("with_tf"),
+             "LEADI3/4 lead.bin blob, built entirely in C++ from the lead tokens captured "
+             "during build (capture_lead_window). Byte-identical to lead_index.encode(); "
+             "releases the captured tokens.")
         .def("external_id", &InvertedIndex::external_id, py::arg("internal_id"),
              "External (corpus) doc id string for an internal doc id.")
         .def("set_lead_terms", &InvertedIndex::set_lead_terms, py::arg("sets"),
