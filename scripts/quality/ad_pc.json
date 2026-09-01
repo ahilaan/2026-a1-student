@@ -1,0 +1,10 @@
+[
+ { "name": "B0",        "kind": "B0" },
+ { "name": "PA_lab",     "kind": "lab", "post": 0 },
+ { "name": "sm_F25",     "kind": "lab", "post": 0, "F": 25 },
+ { "name": "C_f16",      "kind": "lab", "post": 0, "fbtpd": 16 },
+ { "name": "C_f32",      "kind": "lab", "post": 0, "fbtpd": 32 },
+ { "name": "C_f64",      "kind": "lab", "post": 0, "fbtpd": 64 },
+ { "name": "C_f32_F25",  "kind": "lab", "post": 0, "F": 25, "fbtpd": 32 },
+ { "name": "C_f16_F25",  "kind": "lab", "post": 0, "F": 25, "fbtpd": 16 }
+]

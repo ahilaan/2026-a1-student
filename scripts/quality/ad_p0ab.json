@@ -1,0 +1,9 @@
+[
+ { "name": "B0",          "kind": "B0" },
+ { "name": "H1",           "kind": "lab", "F": 7, "M": 10, "lam": 0.68, "mu": 300.0, "bn": 0.48, "pool": 0, "post": 0 },
+ { "name": "PA_armR",      "kind": "armR" },
+ { "name": "PA_lab",       "kind": "lab", "post": 0 },
+ { "name": "PB_raw",       "kind": "lab", "post": 3 },
+ { "name": "PB_rank",      "kind": "lab", "post": 1 },
+ { "name": "PB_uniform",   "kind": "lab", "post": 2 }
+]

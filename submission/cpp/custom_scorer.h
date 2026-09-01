@@ -263,6 +263,28 @@ std::vector<std::pair<std::string, double>> rm3_score(const InvertedIndex& index
                                                         double idf_weight = 0.0, double min_support = 0.0,
                                                         int rescore_pool = 0, int adapt_target = 0);
 
+// Research-only (NO_PRF2_BM25_RM3_OPTIMIZATION): one RM3 with every knob the
+// no-PRF2 campaign needs exposed independently. NOT on any production path.
+//   * separate first-pass (k1f,bf) and final-pass (k1n,bn) BM25
+//   * posterior_mode: 0 = softmax(score/temp), 1 = 1/(rank_c+rank), 2 = uniform
+//   * qmass_rescale: the "scale so original mass == |Q|" heuristic (true =
+//     current production; false = textbook RM3 -- interpolated probs used
+//     directly)
+//   * idf_weight / min_support / adapt_target: the historical heuristics,
+//     each independently switchable (all 0 = textbook R0)
+//   * min_df / max_df_frac: drop expansion candidates rarer than min_df docs
+//     or more common than max_df_frac * N (0 = off)
+//   * weight_cap: cap each expansion term's post-interpolation weight at
+//     weight_cap * (max original-term weight) (0 = off)
+//   * first_pass_depth / rescore_pool: retrieval depths (rescore_pool 0 =
+//     full-corpus second pass)
+std::vector<std::pair<std::string, double>> rm3_lab(
+        const InvertedIndex& index, const std::string& query, int k, double k1f, double bf, double k1n, double bn,
+        int feedback_docs, int feedback_terms, double lambda_orig, double mu, int posterior_mode, double temp,
+        double rank_c, double idf_weight, double min_support, int adapt_target, bool qmass_rescale,
+        int min_df, double max_df_frac, double weight_cap, int first_pass_depth, int rescore_pool,
+        int fb_terms_per_doc = 0);
+
 // Research-only: run corrected RM3 with the same math as rm3_score and
 // return its full internal state (Rm3Diag). Used by
 // scripts/generalization/analyze_rm3_collapse.py to diagnose why RM3

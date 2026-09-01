@@ -1,0 +1,13 @@
+[
+ { "name": "B0",         "kind": "B0" },
+ { "name": "PA_lab",      "kind": "lab", "post": 0, "temp": 1.0 },
+ { "name": "sm_t2",       "kind": "lab", "post": 0, "temp": 2.0 },
+ { "name": "sm_t3",       "kind": "lab", "post": 0, "temp": 3.0 },
+ { "name": "sm_t5",       "kind": "lab", "post": 0, "temp": 5.0 },
+ { "name": "sm_t10",      "kind": "lab", "post": 0, "temp": 10.0 },
+ { "name": "raw_F15",     "kind": "lab", "post": 3, "F": 15 },
+ { "name": "raw_F25",     "kind": "lab", "post": 3, "F": 25 },
+ { "name": "sm_F15",      "kind": "lab", "post": 0, "F": 15 },
+ { "name": "sm_F25",      "kind": "lab", "post": 0, "F": 25 },
+ { "name": "rank_F15",    "kind": "lab", "post": 1, "F": 15 }
+]

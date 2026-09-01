@@ -36,3 +36,6 @@ scripts/memory export-ignore
 runs/memory export-ignore
 MEMORY_REDUCTION_LOG.md export-ignore
 CLAUDE_FINAL_MEMORY_REDUCTION_PASS.md export-ignore
+scripts/quality export-ignore
+runs/quality export-ignore
+B0_TO_ADITYA_RM3_FORENSICS.md export-ignore
