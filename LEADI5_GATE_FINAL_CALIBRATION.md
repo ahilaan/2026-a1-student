@@ -29,8 +29,8 @@ Real `retrieve()` pipeline, `submission/retrieve.py` `_lead_gate()`:
 
 | | ranking hash | dev nDCG@10 | dev MAP@10 | dev queries changed |
 |---|---|---:|---:|---:|
-| **`_LEAD_GATE_MODE=None` (ungated)** | **`9cf557b7…` ✓** | 0.74310 | 0.019685 | — |
-| `_LEAD_GATE_MODE="hit10"`, T=0.4 | `68ad319a…` | 0.7439 | 0.019685 | 2 / 50 |
+| **`_LEAD_GATE_MODE=None` (ungated)** | **`9cf557b7…` ✓** | 0.743100 | 0.019685 | — |
+| `_LEAD_GATE_MODE="hit10"`, T=0.4 | `68ad319a…` | 0.743868 | 0.019687 | 2 / 50 |
 
 Gated 9-collection metrics reproduce `LEAD_SELECTIVE_GATING_LOG.md` to the
 last digit (SciFact 0.6672, Touché 0.4638, Cranfield 0.3109, …). Per-query
