@@ -334,5 +334,9 @@ PYBIND11_MODULE(_core, m) {
              "Force construction of the numeric term-id + CTF/IDF arrays the weighted feedback "
              "models need (otherwise lazy on first rm3_score/bo1_score call).")
         .def("vocab_size", &InvertedIndex::vocab_size)
+        .def("term_id_for", &InvertedIndex::term_id_for, py::arg("term"),
+             "Numeric id of an analysed term, or -1 if out of vocabulary. Needs ensure_term_ids().")
+        .def("term_idf", &InvertedIndex::term_idf, py::arg("term_id"),
+             "BM25-smoothed IDF for a numeric term id. Needs ensure_term_ids().")
         .def("total_tokens", &InvertedIndex::total_tokens);
 }

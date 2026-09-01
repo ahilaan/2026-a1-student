@@ -39,20 +39,24 @@ def _files(n):
             d / m.get("corpus.jsonl", "corpus.jsonl"))
 
 
-def build(window):
-    R._LEAD_BONUS = 1.0  # force load_index to read/… (only matters for build here)
+def build(window, top_k=8):
+    R._LEAD_BONUS = 1.0
+    R._LEAD_TOPK = top_k
     for n in DS:
         idir = INDEX_ROOT / INDEX_DIR[n]
         R.load_index(str(idir))
+        cpp = R._INDEX._cpp
+        cpp.ensure_term_ids()
         _qp, _qr, corpus = _files(n)
-        mp = lead_index.build(str(corpus), R._INDEX._cpp.analyze, window)
+        mp = lead_index.build(str(corpus), cpp.analyze, window, cpp.term_id_for, cpp.term_idf, top_k)
         path = str(idir / lead_index.NAME)
         lead_index.save(mp, path)
-        raw = sum(len(k) + 1 + sum(len(t) + 1 for t in v) for k, v in mp.items())
         gz = os.path.getsize(path)
-        nunique = statistics.mean(len(v) for v in mp.values()) if mp else 0
-        print(f"[{n:18s}] {len(mp):6d} docs  mean {nunique:4.1f} lead terms  "
-              f"raw ~{raw/1e6:5.2f} MB  gzip {gz/1e6:5.2f} MB", flush=True)
+        mt = statistics.mean(len(v) for v in mp.values()) if mp else 0
+        pk = idir / "index.pack"
+        frac = f"  (+{100 * gz / os.path.getsize(pk):.0f}% of index.pack)" if pk.is_file() else ""
+        print(f"[{n:18s}] {len(mp):6d} docs  mean {mt:4.1f} lead ids  "
+              f"gzip {gz / 1e6:5.2f} MB{frac}", flush=True)
 
 
 def sweep(bonuses, window):
@@ -101,9 +105,10 @@ def main():
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--sweep", default="")
     ap.add_argument("--window", type=int, default=12)
+    ap.add_argument("--topk", type=int, default=8)
     a = ap.parse_args()
     if a.build:
-        build(a.window)
+        build(a.window, a.topk)
     if a.sweep:
         sweep([float(x) for x in a.sweep.split(",")], a.window)
 

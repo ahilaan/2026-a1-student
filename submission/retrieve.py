@@ -190,9 +190,10 @@ _FUSION_DEPTH = 100
 # reproduces the frozen B0 fusion byte-for-byte (nothing is looked up).
 _LEAD_WINDOW = 12
 _LEAD_BONUS = 0.0
+_LEAD_TOPK = 4            # highest-IDF lead term ids kept per doc (storage cap)
 
 _INDEX: Optional[InvertedIndex] = None
-_LEAD: dict = {}          # doc_id -> frozenset(lead term strings); {} when disabled/absent
+_LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled/absent
 _IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
 
@@ -228,10 +229,11 @@ def build_index(corpus_path: str, index_dir: str) -> None:
         # index-size metric still measures a single artifact. Skipped
         # entirely when the bonus is disabled, so B0's index is unchanged.
         if _LEAD_BONUS:
+            index._cpp.ensure_term_ids()
             lead_index.save(
-                lead_index.build(corpus_path, index._cpp.analyze, _LEAD_WINDOW),
-                os.path.join(staging, lead_index.NAME),
-            )
+                lead_index.build(corpus_path, index._cpp.analyze, _LEAD_WINDOW,
+                                 index._cpp.term_id_for, index._cpp.term_idf, _LEAD_TOPK),
+                os.path.join(staging, lead_index.NAME))
         index_pack.pack(staging, os.path.join(index_dir, _PACK))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -299,15 +301,27 @@ def _lead_bonus(query: str, docs) -> dict:
     qmass = sum(_idf(t) for t in qterms)
     if qmass <= 0.0:
         return {}
+    # query term id -> its idf (ids line up with the stored lead ids)
+    qid_idf = {}
+    for t in qterms:
+        i = _INDEX._cpp.term_id_for(t)
+        if i >= 0:
+            qid_idf[i] = _idf(t)
+    if not qid_idf:
+        return {}
     scale = _LEAD_BONUS / qmass
     out = {}
     for d in docs:
         lead = _LEAD.get(d)
         if not lead:
             continue
-        m = qterms & lead
-        if m:
-            out[d] = scale * sum(_idf(t) for t in m)
+        hit = 0.0
+        for i in lead:
+            v = qid_idf.get(i)
+            if v is not None:
+                hit += v
+        if hit:
+            out[d] = scale * hit
     return out
 
 
