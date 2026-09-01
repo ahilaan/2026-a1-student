@@ -28,7 +28,9 @@ import shutil
 import tempfile
 from typing import List, Optional, Tuple
 
-from submission import bm25, boolean_vsm, custom_scorer, index_pack
+import math
+
+from submission import bm25, boolean_vsm, custom_scorer, index_pack, lead_index
 from submission.indexer import InvertedIndex
 
 # ============================================================================
@@ -177,7 +179,21 @@ _FUSION_W = _FUSION_W_RM3   # back-compat alias for external callers
 _FUSION_C = 60.0
 _FUSION_DEPTH = 100
 
+# --- Lead / title bonus (B0_TO_ADITYA_RM3_FORENSICS.md, option 1).
+# Aditya's first pass adds an additive bonus for query terms occurring in a
+# document's lead window (~first 12 analysed tokens). We keep no token
+# order in the index, so build_index() writes a per-doc lead-term set
+# (submission/lead_index.py) into index.pack, and retrieve() adds
+#   bonus(d) = _LEAD_BONUS * ( sum_{t in q & lead(d)} idf(t) / sum_{t in q} idf(t) )
+# to the fused RRF score -- a normalised [0,1] "IDF-weighted fraction of the
+# query present in d's lead", scaled by _LEAD_BONUS. _LEAD_BONUS == 0
+# reproduces the frozen B0 fusion byte-for-byte (nothing is looked up).
+_LEAD_WINDOW = 12
+_LEAD_BONUS = 0.0
+
 _INDEX: Optional[InvertedIndex] = None
+_LEAD: dict = {}          # doc_id -> frozenset(lead term strings); {} when disabled/absent
+_IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
 
 # Name of the single persisted artifact build_index() leaves in index_dir.
@@ -208,6 +224,14 @@ def build_index(corpus_path: str, index_dir: str) -> None:
     staging = tempfile.mkdtemp(prefix="spidx_build_")
     try:
         index.save(staging)
+        # Lead/title term sets (option 1). Folded into index.pack so the
+        # index-size metric still measures a single artifact. Skipped
+        # entirely when the bonus is disabled, so B0's index is unchanged.
+        if _LEAD_BONUS:
+            lead_index.save(
+                lead_index.build(corpus_path, index._cpp.analyze, _LEAD_WINDOW),
+                os.path.join(staging, lead_index.NAME),
+            )
         index_pack.pack(staging, os.path.join(index_dir, _PACK))
     finally:
         shutil.rmtree(staging, ignore_errors=True)
@@ -221,17 +245,26 @@ def load_index(index_dir: str) -> None:
     C++ loader reads fully into RAM (nothing is mmap'd), so the scratch dir
     is deleted immediately after. Falls back to reading `index_dir`
     directly if it already holds the raw v4 files (older indexes / tests)."""
-    global _INDEX
+    global _INDEX, _LEAD
+    _IDF_CACHE.clear()
+    _LEAD = {}
     pack_path = os.path.join(index_dir, _PACK)
     if os.path.isfile(pack_path):
         staging = tempfile.mkdtemp(prefix="spidx_load_")
         try:
             index_pack.unpack(pack_path, staging)
             _INDEX = InvertedIndex.load(staging)
+            if _LEAD_BONUS:
+                # normally folded into index.pack (build_index); also accept
+                # a lead.bin sitting next to the pack (test fixtures).
+                _LEAD = lead_index.load(os.path.join(staging, lead_index.NAME)) \
+                    or lead_index.load(os.path.join(index_dir, lead_index.NAME))
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     else:
         _INDEX = InvertedIndex.load(index_dir)
+        if _LEAD_BONUS:
+            _LEAD = lead_index.load(os.path.join(index_dir, lead_index.NAME))
     bm25.build(_INDEX)
     boolean_vsm.build(_INDEX)
     custom_scorer.build(_INDEX)
@@ -245,10 +278,44 @@ def load_index(index_dir: str) -> None:
     _INDEX._cpp.ensure_term_ids()
 
 
-def _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked=None):
-    """score(d) = wb/(c+rank_bm25) + wp/(c+rank_prf2) + wr/(c+rank_rm3);
-    higher = better. Docs missing from an arm just don't get that arm's
-    term. Ties broken by doc_id ascending for determinism."""
+def _idf(term: str) -> float:
+    """BM25-smoothed IDF, matching custom_scorer.cpp's accumulate_bm25."""
+    v = _IDF_CACHE.get(term)
+    if v is None:
+        df = _INDEX._cpp.document_frequency(term)
+        n = _INDEX._cpp.num_docs()
+        v = math.log((n - df + 0.5) / (df + 0.5) + 1.0) if df else 0.0
+        _IDF_CACHE[term] = v
+    return v
+
+
+def _lead_bonus(query: str, docs) -> dict:
+    """bonus(d) = _LEAD_BONUS * IDF-weighted fraction of the query present in
+    d's lead window. Empty when the bonus is disabled or no lead data was
+    loaded -- retrieve() then behaves exactly as the frozen B0 fusion."""
+    if not _LEAD_BONUS or not _LEAD:
+        return {}
+    qterms = set(_INDEX._cpp.analyze(query))
+    qmass = sum(_idf(t) for t in qterms)
+    if qmass <= 0.0:
+        return {}
+    scale = _LEAD_BONUS / qmass
+    out = {}
+    for d in docs:
+        lead = _LEAD.get(d)
+        if not lead:
+            continue
+        m = qterms & lead
+        if m:
+            out[d] = scale * sum(_idf(t) for t in m)
+    return out
+
+
+def _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked=None, lead_bonus=None):
+    """score(d) = wb/(c+rank_bm25) + wp/(c+rank_prf2) + wr/(c+rank_rm3)
+    [ + lead_bonus(d) ]; higher = better. Docs missing from an arm just
+    don't get that arm's term. Ties broken by doc_id ascending for
+    determinism."""
     c = _FUSION_C
     fused = {}
     if bm25_ranked and _FUSION_W_BM25:
@@ -258,6 +325,10 @@ def _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked=None):
         fused[doc_id] = fused.get(doc_id, 0.0) + _FUSION_W_PRF2 / (c + rank)
     for rank, (doc_id, _s) in enumerate(rm3_ranked, start=1):
         fused[doc_id] = fused.get(doc_id, 0.0) + _FUSION_W_RM3 / (c + rank)
+    if lead_bonus:
+        for doc_id, bonus in lead_bonus.items():
+            if doc_id in fused:
+                fused[doc_id] += bonus
     ordered = sorted(fused.items(), key=lambda ds: (-ds[1], ds[0]))
     return ordered[:k]
 
@@ -299,4 +370,10 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     )
     if not prf_ranked and not rm3_ranked:
         return bm25_ranked[:k]
-    return _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked)
+    lb = None
+    if _LEAD_BONUS and _LEAD:
+        cand = {d for d, _ in prf_ranked} | {d for d, _ in rm3_ranked}
+        if bm25_ranked:
+            cand |= {d for d, _ in bm25_ranked}
+        lb = _lead_bonus(query, cand)
+    return _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked, lb)

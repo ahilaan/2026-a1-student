@@ -1,0 +1,112 @@
+#!/usr/bin/env python
+"""Option 1 -- B0 + additive lead/title bonus, real end-to-end.
+
+Builds a lead.bin next to each generalization index (once), then sweeps
+retrieve._LEAD_BONUS and runs the *actual* production retrieve() over
+every query. Reports the full fingerprint vs B0 (_LEAD_BONUS = 0) and the
+lead.bin byte cost (raw + gzip, and projected fraction of index.pack).
+
+  python -m scripts.quality.aditya_leadbonus --build
+  python -m scripts.quality.aditya_leadbonus --sweep 0,0.004,0.006,0.008,0.010,0.015 [--window 12]
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import os
+import statistics
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+from harness.metrics import evaluate_run
+from harness.trec_io import read_qrels, read_queries
+from scripts.quality.noprf2 import DATA, INDEX_DIR, INDEX_ROOT, SHORT
+from submission import lead_index
+from submission import retrieve as R
+
+DS = ["trec-covid-local", "touche-v2", "scifact", "fiqa", "nfcorpus", "arguana", "scidocs", "cranfield", "cacm"]
+SPARSE5 = ["scifact", "fiqa", "nfcorpus", "arguana", "scidocs"]
+ADITYA = {"trec-covid-local": .7438, "touche-v2": .4533, "cranfield": .3322, "cacm": .4942,
+          "arguana": .3425, "scidocs": .1555}
+
+
+def _files(n):
+    d = DATA / n
+    m = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("file_locations", {})
+    return (d / m.get("queries.tsv", "queries.tsv"), d / m.get("qrels.txt", "qrels.txt"),
+            d / m.get("corpus.jsonl", "corpus.jsonl"))
+
+
+def build(window):
+    R._LEAD_BONUS = 1.0  # force load_index to read/… (only matters for build here)
+    for n in DS:
+        idir = INDEX_ROOT / INDEX_DIR[n]
+        R.load_index(str(idir))
+        _qp, _qr, corpus = _files(n)
+        mp = lead_index.build(str(corpus), R._INDEX._cpp.analyze, window)
+        path = str(idir / lead_index.NAME)
+        lead_index.save(mp, path)
+        raw = sum(len(k) + 1 + sum(len(t) + 1 for t in v) for k, v in mp.items())
+        gz = os.path.getsize(path)
+        nunique = statistics.mean(len(v) for v in mp.values()) if mp else 0
+        print(f"[{n:18s}] {len(mp):6d} docs  mean {nunique:4.1f} lead terms  "
+              f"raw ~{raw/1e6:5.2f} MB  gzip {gz/1e6:5.2f} MB", flush=True)
+
+
+def sweep(bonuses, window):
+    R._LEAD_WINDOW = window
+    per = {b: {} for b in bonuses}
+    mp_ = {b: {} for b in bonuses}
+    for n in DS:
+        qp, qr, _c = _files(n)
+        qrels = read_qrels(str(qr))
+        queries = [(qid, t) for qid, t in read_queries(str(qp)) if qid in qrels]
+        for b in bonuses:
+            R._LEAD_BONUS = b
+            R.load_index(str(INDEX_ROOT / INDEX_DIR[n]))
+            run = {qid: R.retrieve(t, 10) for qid, t in queries}
+            ev = evaluate_run(run, qrels, k=10)["aggregate"]
+            per[b][n] = ev["ndcg@10"]
+            mp_[b][n] = ev["map@10"]
+        print(f"  {n} done", flush=True)
+
+    print(f"\n=== B0 + lead bonus (window {window}) -- nDCG@10 ===")
+    print(f"{'bonus':>7s} " + " ".join(f"{SHORT.get(n, n)[:7]:>7s}" for n in DS)
+          + f" {'BEIR7eq':>8s} {'sparse5':>8s} {'MAP7':>7s}")
+    base = per[bonuses[0]]
+    for b in bonuses:
+        beir7 = statistics.mean(per[b][n] for n in DS if n not in ("cranfield", "cacm"))
+        sp = statistics.mean(per[b][n] for n in SPARSE5)
+        m7 = statistics.mean(mp_[b][n] for n in DS if n not in ("cranfield", "cacm"))
+        print(f"{b:7.3f} " + " ".join(f"{per[b][n]:7.4f}" for n in DS)
+              + f" {beir7:8.4f} {sp:8.4f} {m7:7.4f}")
+    print(f"\n=== delta vs bonus={bonuses[0]:.3f} ===")
+    for b in bonuses[1:]:
+        print(f"{b:7.3f} " + " ".join(f"{per[b][n] - base[n]:+7.4f}" for n in DS))
+    print(f"\n=== distance to Aditya (|cand - aditya|, lower=closer) ===")
+    print(f"{'bonus':>7s} " + " ".join(f"{SHORT.get(n, n)[:7]:>7s}" for n in ADITYA))
+    for b in bonuses:
+        print(f"{b:7.3f} " + " ".join(f"{abs(per[b][n] - ADITYA[n]):7.4f}" for n in ADITYA)
+              + f"   sum {sum(abs(per[b][n] - ADITYA[n]) for n in ADITYA):.4f}")
+
+    Path("runs/quality").mkdir(parents=True, exist_ok=True)
+    Path("runs/quality/aditya_leadbonus.json").write_text(json.dumps(
+        {f"{b:.3f}": {n: round(per[b][n], 5) for n in DS} for b in bonuses}, indent=1) + "\n")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--build", action="store_true")
+    ap.add_argument("--sweep", default="")
+    ap.add_argument("--window", type=int, default=12)
+    a = ap.parse_args()
+    if a.build:
+        build(a.window)
+    if a.sweep:
+        sweep([float(x) for x in a.sweep.split(",")], a.window)
+
+
+if __name__ == "__main__":
+    main()
