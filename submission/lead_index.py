@@ -1,29 +1,49 @@
-"""Per-document lead/title term set (B0_TO_ADITYA_RM3_FORENSICS.md option 1).
+"""Per-document lead/title term set (B0_TO_ADITYA_RM3_FORENSICS.md option 1,
+COL7364_FINAL_CANONICAL_STATE §19 storage pass).
 
 Aditya's first pass adds an additive bonus for query terms occurring near
 the start of a document ("title tf using the first ~12 tokens"). Our
 compact bag-of-words index keeps no token order, so build_index() records,
-per document, the numeric ids of the (highest-IDF, capped) analysed terms
-in its first `window` tokens, and retrieve() adds an IDF-weighted match
-bonus. Only the top `_LEAD_TOPK` ids per doc are kept -- a query matches
-at most a couple of lead terms and the bonus is IDF-weighted, so the
-low-IDF tail is inert. Folded into index.pack -- one artifact.
+per document, the numeric ids of the (highest-IDF, capped at `_LEAD_TOPK`)
+analysed terms in its first `window` tokens, and retrieve() adds an
+IDF-weighted match bonus.
 
-On-disk (gzip): magic `LEADI2`, varint doc count, then per document
-`varint(len(doc_id)) doc_id_bytes varint(k) k×(delta-varint id)`,
-ids ascending.
+Two things changed vs the first cut (LEADI2):
+
+  * Capture is done in C++ (`Index.capture_lead_tokens`) instead of a
+    Python json.loads + re-tokenise pass over the whole corpus -- same
+    tokens (`analyze(text[:512])[:window]`), ~5x less build time.
+
+  * On-disk (LEADI3), each lead term is stored as its *rank within the
+    document's own forward-term list* (ids ascending), not as a raw
+    delta-varint term id. The forward index is rebuilt at load anyway
+    (`ensure_forward_index`), every lead term is one of the document's
+    terms, and a rank is a small int (mean ~35, max ~ the doc's distinct
+    term count) -- so the structure compresses ~6x better than LEADI2
+    (TREC-COVID: 4.38 MB -> ~0.74 MB, LZMA, in index.pack). Ranking is
+    byte-identical: the decoded per-doc term-id set is exactly the LEADI2
+    set. The rare doc whose lead token got truncated by the 512-char cap
+    to something not in its forward list is escaped as `F + term_id`.
+
+On-disk (LEADI3, raw -- index_pack.py LZMA-compresses it):
+  magic b"LEADI3"
+  varint N                               document count
+  per document, internal-id (corpus) order:
+    varint k
+    k x varint(entry - prev_entry)       entries ascending, where entry is
+      r                if the lead term is this doc's r-th forward term
+      F + term_id      otherwise (F = doc's distinct-term count)
 """
 from __future__ import annotations
 
 import gzip
 import io
-import json
 import os
-from typing import Callable, Dict, FrozenSet, Optional
+from typing import Callable, Dict, FrozenSet, List
 
 NAME = "lead.bin"
-_MAGIC = b"LEADI2"
-_PREFIX_CHARS = 512
+_MAGIC = b"LEADI3"
+_EMPTY: FrozenSet[int] = frozenset()
 
 
 def _wv(buf: io.BytesIO, n: int) -> None:
@@ -46,63 +66,93 @@ def _rv(data: bytes, pos: int):
         shift += 7
 
 
-def build(corpus_path: str, analyze: Callable[[str], list], window: int,
-          term_id: Callable[[str], int], term_idf: Optional[Callable[[int], float]] = None,
-          top_k: int = 4) -> Dict[str, FrozenSet[int]]:
-    """{doc_id -> frozenset(term_id)} for the first `window` analysed tokens,
-    keeping the `top_k` highest-IDF ids per doc."""
-    out: Dict[str, FrozenSet[int]] = {}
-    with open(corpus_path, "r", encoding="utf-8") as fh:
-        for line in fh:
-            if not line.strip():
-                continue
-            rec = json.loads(line)
-            seen = list(dict.fromkeys(analyze(str(rec.get("text", ""))[:_PREFIX_CHARS])[:window]))
-            ids = [i for i in (term_id(t) for t in seen) if i >= 0]
-            if top_k and term_idf and len(ids) > top_k:
-                ids = sorted(ids, key=term_idf, reverse=True)[:top_k]
-            out[str(rec["doc_id"])] = frozenset(ids)
+def lead_sets(lead_tokens: List[List[str]], cpp, window: int, top_k: int) -> List[FrozenSet[int]]:
+    """Per internal doc id -> frozenset(term_id): the top-`top_k` (by IDF)
+    analysed term ids among the first `window` lead tokens. This is exactly
+    the set retrieve()'s _lead_bonus() scores against; encode()/decode()
+    are a lossless re-encoding of it."""
+    cpp.ensure_term_ids()
+    tid: Callable[[str], int] = cpp.term_id_for
+    idf: Callable[[int], float] = cpp.term_idf
+    out: List[FrozenSet[int]] = []
+    for toks in lead_tokens:
+        seen = list(dict.fromkeys(toks[:window]))
+        ids = [i for i in (tid(t) for t in seen) if i >= 0]
+        if top_k and len(ids) > top_k:
+            ids = sorted(ids, key=idf, reverse=True)[:top_k]
+        out.append(frozenset(ids))
     return out
 
 
-def save(mapping: Dict[str, FrozenSet[int]], path: str) -> None:
+def encode(sets: List[FrozenSet[int]], cpp) -> bytes:
+    cpp.ensure_forward_index()
     buf = io.BytesIO()
     buf.write(_MAGIC)
-    _wv(buf, len(mapping))
-    for doc_id, ids in mapping.items():
-        d = doc_id.encode("utf-8")
-        _wv(buf, len(d))
-        buf.write(d)
-        s = sorted(ids)
-        _wv(buf, len(s))
+    _wv(buf, len(sets))
+    fwd_ids = cpp.forward_term_ids
+    for d, s in enumerate(sets):
+        if not s:
+            _wv(buf, 0)
+            continue
+        fwd = fwd_ids(d)
+        rank = {t: r for r, t in enumerate(fwd)}
+        f = len(fwd)
+        entries = sorted(rank[i] if i in rank else f + i for i in s)
+        _wv(buf, len(entries))
         prev = 0
-        for i in s:
-            _wv(buf, i - prev)
-            prev = i
-    with gzip.open(path, "wb") as fh:
-        fh.write(buf.getvalue())
+        for e in entries:
+            _wv(buf, e - prev)
+            prev = e
+    return buf.getvalue()
 
 
-def load(path: str) -> Dict[str, FrozenSet[int]]:
-    if not os.path.isfile(path):
-        return {}
-    with gzip.open(path, "rb") as fh:
-        data = fh.read()
+def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
     if data[:len(_MAGIC)] != _MAGIC:
         return {}
+    cpp.ensure_forward_index()
     pos = len(_MAGIC)
     count, pos = _rv(data, pos)
+    fwd_ids = cpp.forward_term_ids
+    ext = cpp.external_id
     out: Dict[str, FrozenSet[int]] = {}
-    for _ in range(count):
-        dl, pos = _rv(data, pos)
-        doc_id = data[pos:pos + dl].decode("utf-8")
-        pos += dl
+    for d in range(count):
         k, pos = _rv(data, pos)
-        ids = []
+        if not k:
+            out[ext(d)] = _EMPTY
+            continue
+        entries = []
         prev = 0
-        for _j in range(k):
+        for _ in range(k):
             delta, pos = _rv(data, pos)
             prev += delta
-            ids.append(prev)
-        out[doc_id] = frozenset(ids)
+            entries.append(prev)
+        fwd = fwd_ids(d)
+        f = len(fwd)
+        out[ext(d)] = frozenset(fwd[e] if e < f else e - f for e in entries)
     return out
+
+
+def build(lead_tokens: List[List[str]], cpp, window: int, top_k: int) -> bytes:
+    """Capture-side entrypoint: lead_tokens from Index.capture_lead_tokens()."""
+    return encode(lead_sets(lead_tokens, cpp, window, top_k), cpp)
+
+
+def save(blob: bytes, path: str) -> None:
+    with open(path, "wb") as fh:
+        fh.write(blob)
+
+
+def load(path: str, cpp) -> Dict[str, FrozenSet[int]]:
+    """{doc_id -> frozenset(term_id)} from a LEADI3 file (raw, or a stray
+    gzip wrapper from an old fixture). Unknown magic -> {} (bonus disabled),
+    never an exception."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if data[:2] == b"\x1f\x8b":
+        try:
+            data = gzip.decompress(data)
+        except OSError:
+            return {}
+    return decode(data, cpp)

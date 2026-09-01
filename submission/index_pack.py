@@ -52,9 +52,14 @@ _STORED, _LZMA, _GZIP = 0, 1, 2
 _LZMA_MAX = 4 << 20
 
 
-def _compress_one(data: bytes) -> tuple[int, bytes]:
+def _compress_one(item: tuple[str, bytes]) -> tuple[int, bytes]:
+    name, data = item
     n = len(data)
-    if n <= _LZMA_MAX:
+    # lead.bin (the forward-rank lead sets) is small, highly structured and
+    # only touched at load -- always worth LZMA's best ratio regardless of
+    # size, unlike the bit-packed postings where gzip is the build-time
+    # sweet spot.
+    if n <= _LZMA_MAX or name == "lead.bin":
         c = lzma.compress(data, format=lzma.FORMAT_XZ,
                           filters=[{"id": lzma.FILTER_LZMA2, "preset": 9, "pb": 0}])
         method = _LZMA
@@ -71,7 +76,7 @@ def pack(src_dir: str, dst_file: str) -> int:
                    if os.path.isfile(os.path.join(src_dir, f)) and not f.startswith("_"))
     blobs = [open(os.path.join(src_dir, n), "rb").read() for n in names]
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(names) or 1)) as ex:
-        packed = list(ex.map(_compress_one, blobs))
+        packed = list(ex.map(_compress_one, zip(names, blobs)))
 
     header = bytearray(_MAGIC)
     header += struct.pack("<H", len(names))

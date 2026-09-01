@@ -935,6 +935,105 @@ void InvertedIndex::build_from_path(const std::string& corpus_path, bool remove_
     prof.report(N_, total_tokens_, terms_.size(), nthreads);
 }
 
+namespace {
+// Truncate `s` (valid UTF-8) to at most `max_cp` Unicode codepoints, in
+// place -- matches Python's str[:max_cp] on the decoded corpus text, which
+// is how the lead window was originally defined (submission/lead_index.py's
+// _PREFIX_CHARS). The 512-cp cap is not inert: on touche-v2 / fiqa a
+// handful of docs have their first `window` tokens span past 512 chars.
+void truncate_codepoints(std::string& s, size_t max_cp) {
+    size_t i = 0, cp = 0;
+    while (i < s.size() && cp < max_cp) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        size_t adv = c < 0x80 ? 1 : c < 0xC0 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+        if (i + adv > s.size()) adv = s.size() - i;
+        i += adv;
+        ++cp;
+    }
+    s.resize(i);
+}
+
+void capture_lead_shard(const char* corpus, const std::vector<LineSpan>& spans, size_t begin, size_t end,
+                         const AnalyzerConfig& cfg, uint32_t window,
+                         std::vector<std::vector<std::string>>& out, std::exception_ptr& err) {
+    try {
+        StemCache stem_cache;
+        out.reserve(end - begin);
+        for (size_t li = begin; li < end; ++li) {
+            const std::string_view line(corpus + spans[li].first, static_cast<size_t>(spans[li].second));
+            const size_t tv = find_field_value_start(line, "text");
+            if (tv == std::string_view::npos)
+                throw std::runtime_error("InvertedIndex::capture_lead_tokens: malformed corpus line "
+                                          "(no \"text\" field): " + std::string(line));
+            size_t p = tv;
+            std::string text = parse_json_string(line, p);
+            truncate_codepoints(text, 512);
+            std::vector<std::string> toks = tokenize(text, cfg, &stem_cache);
+            if (toks.size() > window) toks.resize(window);
+            out.push_back(std::move(toks));
+        }
+    } catch (...) {
+        err = std::current_exception();
+    }
+}
+}  // namespace
+
+std::vector<std::vector<std::string>> InvertedIndex::capture_lead_tokens(
+        const std::string& corpus_path, uint32_t window) const {
+    CorpusBytes corpus(corpus_path);
+    // Line index -- identical non-blank filter to build_from_path(), so
+    // row i here corresponds to internal doc id i there.
+    std::vector<LineSpan> spans;
+    spans.reserve(corpus.size / 512 + 16);
+    for (size_t start = 0; start < corpus.size;) {
+        const char* nlp = static_cast<const char*>(std::memchr(corpus.data + start, '\n', corpus.size - start));
+        const size_t nl = nlp ? static_cast<size_t>(nlp - corpus.data) : corpus.size;
+        size_t line_end = nl;
+        if (line_end > start && corpus.data[line_end - 1] == '\r') --line_end;
+        bool all_ws = true;
+        for (size_t i = start; i < line_end; ++i)
+            if (!std::isspace(static_cast<unsigned char>(corpus.data[i]))) { all_ws = false; break; }
+        if (!all_ws) spans.emplace_back(static_cast<uint64_t>(start), static_cast<uint64_t>(line_end - start));
+        start = nl + 1;
+    }
+
+    const size_t D = spans.size();
+    unsigned nthreads = 1;
+    if (const char* env = std::getenv("SPIDX_BUILD_THREADS")) {
+        const int v = std::atoi(env);
+        if (v > 0) nthreads = static_cast<unsigned>(v);
+    } else {
+        const unsigned hc = std::thread::hardware_concurrency();
+        nthreads = std::max(1u, std::min(4u, hc == 0 ? 1u : hc));
+    }
+    if (D < 2000) nthreads = 1;
+    if (nthreads > D) nthreads = static_cast<unsigned>(std::max<size_t>(1, D));
+
+    std::vector<std::vector<std::vector<std::string>>> parts(nthreads);
+    std::vector<std::exception_ptr> errs(nthreads);
+    std::vector<size_t> bound(nthreads + 1, 0);
+    for (unsigned t = 0; t < nthreads; ++t) bound[t + 1] = D * (t + 1) / nthreads;
+
+    if (nthreads == 1) {
+        capture_lead_shard(corpus.data, spans, 0, D, cfg_, window, parts[0], errs[0]);
+    } else {
+        std::vector<std::thread> pool;
+        pool.reserve(nthreads);
+        for (unsigned t = 0; t < nthreads; ++t)
+            pool.emplace_back(capture_lead_shard, corpus.data, std::cref(spans), bound[t], bound[t + 1],
+                               std::cref(cfg_), window, std::ref(parts[t]), std::ref(errs[t]));
+        for (auto& th : pool) th.join();
+    }
+    for (auto& e : errs)
+        if (e) std::rethrow_exception(e);
+
+    std::vector<std::vector<std::string>> out;
+    out.reserve(D);
+    for (auto& part : parts)
+        for (auto& row : part) out.push_back(std::move(row));
+    return out;
+}
+
 uint32_t InvertedIndex::document_frequency(const std::string& term) const {
     auto it = terms_.find(term);
     return it == terms_.end() ? 0u : it->second.df;

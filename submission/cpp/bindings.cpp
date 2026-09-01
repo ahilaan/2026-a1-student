@@ -126,6 +126,18 @@ PYBIND11_MODULE(_core, m) {
         .def("analyze", &InvertedIndex::analyze, py::arg("text"),
              "Tokenize text with the same AnalyzerConfig this index was built with -- "
              "for debugging/error-analysis tooling (scripts/error_analysis.py), not the query hot path.")
+        .def("capture_lead_tokens",
+             [](const InvertedIndex& idx, const std::string& corpus_path, uint32_t window) {
+                 return idx.capture_lead_tokens(corpus_path, window);
+             },
+             py::arg("corpus_path"), py::arg("window"),
+             "First `window` analysed tokens of each document's first 512 codepoints, in "
+             "internal-id (corpus) order -- the lead/title window (submission/lead_index.py), "
+             "captured in C++ instead of a Python json.loads + re-tokenise pass.")
+        .def("forward_term_ids", &InvertedIndex::forward_term_ids, py::arg("internal_id"),
+             "A document's distinct term ids, ascending. Needs ensure_forward_index().")
+        .def("external_id", &InvertedIndex::external_id, py::arg("internal_id"),
+             "External (corpus) doc id string for an internal doc id.")
         .def("boolean_search",
              [](const InvertedIndex& idx, const std::string& query, const std::string& mode) {
                  return boolean_search(idx, query, mode);

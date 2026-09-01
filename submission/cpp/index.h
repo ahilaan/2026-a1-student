@@ -170,7 +170,28 @@ public:
         return {fwd_data_.data() + fwd_offsets_[internal_id],
                 fwd_data_.data() + fwd_offsets_[internal_id + 1]};
     }
+    // A document's distinct term ids, ascending -- forward_terms() without
+    // the tf field, materialised as a plain vector for the Python lead-set
+    // codec (submission/lead_index.py). Needs ensure_forward_index().
+    std::vector<uint32_t> forward_term_ids(uint32_t internal_id) const {
+        ensure_forward_index();
+        std::vector<uint32_t> out;
+        const auto row = forward_terms(internal_id);
+        out.reserve(row.size());
+        for (const auto& tt : row) out.push_back(tt.first);
+        return out;
+    }
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
+
+    // Lead/title capture (submission/lead_index.py): re-stream corpus_path
+    // in C++ and return, per document in internal-id (corpus) order, the
+    // first `window` analysed tokens of that document's first 512 Unicode
+    // codepoints -- exactly analyze(text[:512])[:window], but without the
+    // Python per-line json.loads + re-tokenise that dominated build time.
+    // Independent of the built index (only cfg_ is read), so a bug here
+    // cannot corrupt the inverted index. Threaded like build_from_path().
+    std::vector<std::vector<std::string>> capture_lead_tokens(const std::string& corpus_path,
+                                                              uint32_t window) const;
 
     // Stable numeric term IDs + the per-term collection statistics the
     // weighted relevance-feedback models (custom_scorer.cpp's rm3_score /

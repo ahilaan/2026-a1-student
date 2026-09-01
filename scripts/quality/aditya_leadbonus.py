@@ -40,6 +40,7 @@ def _files(n):
 
 
 def build(window, top_k=8):
+    import lzma
     R._LEAD_BONUS = 1.0
     R._LEAD_TOPK = top_k
     for n in DS:
@@ -47,16 +48,20 @@ def build(window, top_k=8):
         R.load_index(str(idir))
         cpp = R._INDEX._cpp
         cpp.ensure_term_ids()
+        cpp.ensure_forward_index()
         _qp, _qr, corpus = _files(n)
-        mp = lead_index.build(str(corpus), cpp.analyze, window, cpp.term_id_for, cpp.term_idf, top_k)
+        toks = cpp.capture_lead_tokens(str(corpus), window)
+        sets = lead_index.lead_sets(toks, cpp, window, top_k)
+        blob = lead_index.encode(sets, cpp)
         path = str(idir / lead_index.NAME)
-        lead_index.save(mp, path)
-        gz = os.path.getsize(path)
-        mt = statistics.mean(len(v) for v in mp.values()) if mp else 0
+        lead_index.save(blob, path)
+        raw = len(blob)
+        comp = len(lzma.compress(blob, preset=9 | lzma.PRESET_EXTREME))
+        mt = statistics.mean(len(v) for v in sets) if sets else 0
         pk = idir / "index.pack"
-        frac = f"  (+{100 * gz / os.path.getsize(pk):.0f}% of index.pack)" if pk.is_file() else ""
-        print(f"[{n:18s}] {len(mp):6d} docs  mean {mt:4.1f} lead ids  "
-              f"gzip {gz / 1e6:5.2f} MB{frac}", flush=True)
+        frac = f"  (+{100 * comp / os.path.getsize(pk):.0f}% of index.pack)" if pk.is_file() else ""
+        print(f"[{n:18s}] {len(sets):6d} docs  mean {mt:4.1f} lead ids  "
+              f"raw {raw / 1e6:5.2f} MB  lzma {comp / 1e6:5.2f} MB{frac}", flush=True)
 
 
 def sweep(bonuses, window):

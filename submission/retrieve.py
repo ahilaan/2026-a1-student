@@ -179,7 +179,8 @@ _FUSION_W = _FUSION_W_RM3   # back-compat alias for external callers
 _FUSION_C = 60.0
 _FUSION_DEPTH = 100
 
-# --- Lead / title bonus (B0_TO_ADITYA_RM3_FORENSICS.md, option 1).
+# --- Lead / title bonus (B0_TO_ADITYA_RM3_FORENSICS.md, option 1;
+# COL7364_FINAL_CANONICAL_STATE §19 storage pass).
 # Aditya (leaderboard #1) adds an additive first-pass bonus for query terms
 # occurring in a document's lead window (~first 12 analysed tokens). We keep
 # no token order in the index, so build_index() writes a per-doc lead-term
@@ -196,9 +197,13 @@ _FUSION_DEPTH = 100
 # ~31% of the gap to Aditya), TREC +0.0013, FiQA +0.0046, SCIDOCS +0.0042,
 # NFCorpus +0.0020, ArguAna ~flat; SciFact -0.0127, CACM ~flat; BEIR-7
 # equal-domain 0.4191 -> 0.4204, MAP@10 -0.0006. Both public guardrails
-# (TREC >= .73, Touche >= .445) hold and improve. Cost: index.pack +~28%
-# (~4.4 MB lead.bin), build +~20 s (Python re-analyses the corpus prefix),
-# query latency +0.3 ms. See B0_TO_ADITYA_RM3_FORENSICS.md option 1.
+# (TREC >= .73, Touche >= .445) hold and improve.
+#
+# The lead set is captured in C++ (Index.capture_lead_tokens) and stored as
+# per-doc forward-term ranks (LEADI3): ranking-identical to the first cut
+# but ~6x smaller and no Python corpus re-analyse -- TREC-COVID index.pack
+# +4.7% not +28% (~0.74 MB lead.bin, LZMA), build back to ~B0, query
+# latency neutral. See lead_index.py and COL7364_FINAL_CANONICAL_STATE §19.
 _LEAD_WINDOW = 12
 _LEAD_BONUS = 0.003
 _LEAD_TOPK = 8            # highest-IDF lead term ids kept per doc (storage cap)
@@ -241,9 +246,10 @@ def build_index(corpus_path: str, index_dir: str) -> None:
         # entirely when the bonus is disabled, so B0's index is unchanged.
         if _LEAD_BONUS:
             index._cpp.ensure_term_ids()
+            index._cpp.ensure_forward_index()
+            lead_tokens = index._cpp.capture_lead_tokens(corpus_path, _LEAD_WINDOW)
             lead_index.save(
-                lead_index.build(corpus_path, index._cpp.analyze, _LEAD_WINDOW,
-                                 index._cpp.term_id_for, index._cpp.term_idf, _LEAD_TOPK),
+                lead_index.build(lead_tokens, index._cpp, _LEAD_WINDOW, _LEAD_TOPK),
                 os.path.join(staging, lead_index.NAME))
         index_pack.pack(staging, os.path.join(index_dir, _PACK))
     finally:
@@ -269,15 +275,17 @@ def load_index(index_dir: str) -> None:
             _INDEX = InvertedIndex.load(staging)
             if _LEAD_BONUS:
                 # normally folded into index.pack (build_index); also accept
-                # a lead.bin sitting next to the pack (test fixtures).
-                _LEAD = lead_index.load(os.path.join(staging, lead_index.NAME)) \
-                    or lead_index.load(os.path.join(index_dir, lead_index.NAME))
+                # a lead.bin sitting next to the pack (test fixtures). The
+                # LEADI3 codec decodes forward-term ranks, so it needs the
+                # forward index -- lead_index.load() triggers it.
+                _LEAD = lead_index.load(os.path.join(staging, lead_index.NAME), _INDEX._cpp) \
+                    or lead_index.load(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     else:
         _INDEX = InvertedIndex.load(index_dir)
         if _LEAD_BONUS:
-            _LEAD = lead_index.load(os.path.join(index_dir, lead_index.NAME))
+            _LEAD = lead_index.load(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
     bm25.build(_INDEX)
     boolean_vsm.build(_INDEX)
     custom_scorer.build(_INDEX)
