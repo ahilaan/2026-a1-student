@@ -221,6 +221,14 @@ _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled
 _LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for the upstream bonus)
 _IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
+# --- PHASE 2 research hook (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): when
+# non-empty, weight each lead term's contribution to the final bonus by
+# g(min(tf_in_first_12_tokens, 3)) instead of a flat 1. _LEAD_TF_G(1) must
+# be 1 so tf==1 (the common case) reproduces LEADI3 membership exactly.
+# Injected by the research harness only; NOT persisted, NOT on any ship path.
+_LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}
+_LEAD_TF_G = None         # callable int->float, or None (== membership)
+
 
 # Name of the single persisted artifact build_index() leaves in index_dir.
 # The C++ v4 binary files are compressed into it (submission/index_pack.py:
@@ -348,16 +356,24 @@ def _lead_bonus(qid_idf: dict, qmass: float, docs) -> dict:
     if not _LEAD_BONUS or not _LEAD or qmass <= 0.0 or not qid_idf:
         return {}
     scale = _LEAD_BONUS / qmass
+    g = _LEAD_TF_G if (_LEAD_TF_G and _LEAD_TF) else None
     out = {}
     for d in docs:
         lead = _LEAD.get(d)
         if not lead:
             continue
         hit = 0.0
-        for i in lead:
-            v = qid_idf.get(i)
-            if v is not None:
-                hit += v
+        if g is None:
+            for i in lead:
+                v = qid_idf.get(i)
+                if v is not None:
+                    hit += v
+        else:
+            tfd = _LEAD_TF.get(d, {})
+            for i in lead:
+                v = qid_idf.get(i)
+                if v is not None:
+                    hit += v * g(tfd.get(i, 1))
         if hit:
             out[d] = scale * hit
     return out

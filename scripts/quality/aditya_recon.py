@@ -25,17 +25,53 @@ from scripts.quality.noprf2 import INDEX_ROOT, INDEX_DIR, SHORT, PW
 from submission import retrieve as R
 
 DATA = Path("data/generalization")
-DS = ["trec-covid-local", "touche-v2", "scifact", "fiqa", "nfcorpus", "arguana", "scidocs",
-      "cranfield", "cacm", "quora"]
+DS_ALL = ["trec-covid-local", "touche-v2", "scifact", "fiqa", "nfcorpus", "arguana", "scidocs",
+          "cranfield", "cacm", "quora"]
+# quora has no LEADI3 lead.bin -> every lead config == B0 there (inert);
+# skip it in sweeps, run it only on finalists.
+DS = [d for d in DS_ALL if d != "quora"]
 CLASSIC = {"cranfield", "cacm"}
 ADITYA = {"trec-covid-local": .7438, "touche-v2": .4533, "cranfield": .3322, "cacm": .4942,
           "arguana": .3425, "scidocs": .1555}
 
-# config: (name, _LEAD_UPSTREAM_W, _LEAD_BONUS)
+import math
+
+# g(min(tf,3)) functions for Phase 2; all satisfy g(1) == 1.
+GFUN = {
+    None: None,
+    "x": lambda x: float(x),
+    "1+lnx": lambda x: 1.0 + math.log(x),
+    "sqrt": lambda x: math.sqrt(x),
+    "1+0.5(x-1)": lambda x: 1.0 + 0.5 * (x - 1),
+}
+
+# config: (name, _LEAD_UPSTREAM_W, _LEAD_BONUS, g-key)
 CONFIGS = {
-    "p1": [
-        ("B0",           0.0,   0.0),
-        ("P1-A_leadi3",  0.0,   0.003),
+    "p1b": [
+        ("B0",            0.0,  0.0,   None),
+        ("P1-A_leadi3",   0.0,  0.003, None),
+        ("P1-B_u0.5",     0.5,  0.0,   None),
+        ("P1-B_u1.0",     1.0,  0.0,   None),
+        ("P1-B_u2.0",     2.0,  0.0,   None),
+        ("P1-B_u4.0",     4.0,  0.0,   None),
+        ("P1-B_u8.0",     8.0,  0.0,   None),
+    ],
+    "p1c": [
+        ("B0",             0.0,  0.0,   None),
+        ("P1-A_leadi3",    0.0,  0.003, None),
+        ("P1-C_u0.5+f",    0.5,  0.003, None),
+        ("P1-C_u1.0+f",    1.0,  0.003, None),
+        ("P1-C_u2.0+f",    2.0,  0.003, None),
+    ],
+    "p2": [
+        ("B0",              0.0, 0.0,   None),
+        ("P1-A_membership", 0.0, 0.003, None),
+        ("P2_tf_x",         0.0, 0.003, "x"),
+        ("P2_tf_1+lnx",     0.0, 0.003, "1+lnx"),
+        ("P2_tf_sqrt",      0.0, 0.003, "sqrt"),
+        ("P2_tf_lin.5",     0.0, 0.003, "1+0.5(x-1)"),
+        ("P2_tf_x_b.004",   0.0, 0.004, "x"),
+        ("P2_tf_x_b.002",   0.0, 0.002, "x"),
     ],
 }
 
@@ -72,24 +108,62 @@ def bm25_dist():
               f"r250~{med(3):6.2f}  (top1-r250)~{med(4):6.2f}   [{len(rows)} q]")
 
 
+def _corpus(n):
+    d = DATA / n
+    m = json.loads((d / "meta.json").read_text(encoding="utf-8")).get("file_locations", {})
+    return str((d / m.get("corpus.jsonl", "corpus.jsonl")).resolve())
+
+
+def _lead_tf_map(cpp, corpus_path, window=12, cap=3):
+    """{ext_id -> {term_id -> min(tf_in_first_`window`_tokens, cap)}}, restricted
+    to terms with tf>=2 (tf==1 is the g(1)==1 default in _lead_bonus)."""
+    from collections import Counter
+    toks = cpp.capture_lead_tokens(corpus_path, window)
+    out = {}
+    for d, tl in enumerate(toks):
+        c = Counter(tl)
+        rep = {}
+        for tok, tf in c.items():
+            if tf < 2:
+                continue
+            i = cpp.term_id_for(tok)
+            if i >= 0:
+                rep[i] = min(tf, cap)
+        if rep:
+            out[cpp.external_id(d)] = rep
+    return out
+
+
 def run_configs(configs, tag):
+    configs = [(c + (None,))[:4] for c in configs]  # tolerate 3- or 4-tuples
+    need_tf = any(g is not None for _, _, _, g in configs)
     qrels_c = {n: read_qrels(str(_files(n)[1])) for n in DS}
     queries_c = {n: [(qid, t) for qid, t in read_queries(str(_files(n)[0])) if qid in qrels_c[n]]
                  for n in DS}
-    ndcg = {nm: {} for nm, _, _ in configs}
-    mp = {nm: {} for nm, _, _ in configs}
-    pq = {nm: {} for nm, _, _ in configs}
+    ndcg = {nm: {} for nm, *_ in configs}
+    mp = {nm: {} for nm, *_ in configs}
+    pq = {nm: {} for nm, *_ in configs}
     for n in DS:
-        for nm, uw, fb in configs:
+        tf_map = None
+        for nm, uw, fb, g in configs:
             R._LEAD_UPSTREAM_W = uw
             R._LEAD_BONUS = fb
             R.load_index(str(INDEX_ROOT / INDEX_DIR[n]))
+            if need_tf and tf_map is None:
+                tf_map = _lead_tf_map(R._INDEX._cpp, _corpus(n))
+                nrep = sum(len(v) for v in tf_map.values())
+                print(f"    [{n}] lead-tf: {len(tf_map)} docs have a repeated lead term "
+                      f"({nrep} term-slots)", flush=True)
+            R._LEAD_TF = tf_map if g is not None else {}
+            R._LEAD_TF_G = GFUN[g]
             run = {qid: R.retrieve(t, 10) for qid, t in queries_c[n]}
             ev = evaluate_run(run, qrels_c[n], k=10)
             ndcg[nm][n] = ev["aggregate"]["ndcg@10"]
             mp[nm][n] = ev["aggregate"]["map@10"]
             pq[nm][n] = {q: ev["per_query"][q]["ndcg@10"] for q in ev["per_query"]}
         print(f"  {n} done", flush=True)
+    R._LEAD_TF = {}
+    R._LEAD_TF_G = None
 
     ref = configs[0][0]
     beir = [n for n in DS if n not in CLASSIC]
@@ -97,7 +171,7 @@ def run_configs(configs, tag):
     print(f"\n=== {tag}  (ref = {ref}) ===")
     hdr = f"{'config':16s} " + " ".join(f"{SHORT[n][:7]:>7s}" for n in DS)
     print(hdr + f" {'proxy':>7s} {'eqavg':>7s} {'MAP_eq':>7s} {'medΔ':>8s} {'wrstΔ':>8s} {'cat20':>5s}")
-    for nm, uw, fb in configs:
+    for nm, *_ in configs:
         nd = ndcg[nm]
         proxy = sum(PW[n] * nd[n] for n in beir) / wsum
         eq = statistics.mean(nd[n] for n in beir)
@@ -107,16 +181,16 @@ def run_configs(configs, tag):
         print(f"{nm:16s} " + " ".join(f"{nd[n]:7.4f}" for n in DS)
               + f" {proxy:7.4f} {eq:7.4f} {mapeq:7.4f} {statistics.median(dd):+8.4f} {min(dd):+8.4f} {cat:5d}")
     print(f"\n{'Δ vs '+ref:16s} " + " ".join(f"{SHORT[n][:7]:>7s}" for n in DS))
-    for nm, uw, fb in configs[1:]:
+    for nm, *_ in configs[1:]:
         print(f"{nm:16s} " + " ".join(f"{ndcg[nm][n]-ndcg[ref][n]:+7.4f}" for n in DS))
     print(f"\n{'dist to Aditya':16s} " + " ".join(f"{SHORT[n][:7]:>7s}" for n in ADITYA))
-    for nm, uw, fb in configs:
+    for nm, *_ in configs:
         s = sum(abs(ndcg[nm][n] - ADITYA[n]) for n in ADITYA)
         print(f"{nm:16s} " + " ".join(f"{abs(ndcg[nm][n]-ADITYA[n]):7.4f}" for n in ADITYA) + f"   sum {s:.4f}")
 
     Path("runs/quality").mkdir(parents=True, exist_ok=True)
     Path(f"runs/quality/recon_{tag}.json").write_text(json.dumps(
-        {nm: {n: round(ndcg[nm][n], 5) for n in DS} for nm, _, _ in configs}, indent=1) + "\n")
+        {nm: {n: round(ndcg[nm][n], 5) for n in DS} for nm, *_ in configs}, indent=1) + "\n")
 
 
 def main():
@@ -130,8 +204,10 @@ def main():
     if a.configs or a.extra:
         cfgs = list(CONFIGS.get(a.configs, []))
         for spec in [s for s in a.extra.split(",") if s]:
-            nm, uw, fb = spec.split(":")
-            cfgs.append((nm, float(uw), float(fb)))
+            parts = spec.split(":")
+            nm, uw, fb = parts[0], float(parts[1]), float(parts[2])
+            g = parts[3] if len(parts) > 3 and parts[3] else None
+            cfgs.append((nm, uw, fb, g))
         run_configs(cfgs, a.configs or "adhoc")
 
 

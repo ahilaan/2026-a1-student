@@ -137,12 +137,122 @@ reject and keep final-only LEADI3.
 
 ### Results
 
+Harness: `scripts/quality/aditya_recon.py` — real production `retrieve()`,
+index reloaded per config, 9 collections (quora has no LEADI3 lead.bin →
+inert, run only on finalists). `eqavg` = mean nDCG@10 over the 7 BEIR
+collections (TREC/Touché/SciFact/FiQA/NFCorpus/ArguAna/SCIDOCS); `proxy`
+= PW-weighted (`noprf2.PW`); `cat20` = queries Δ≤−0.20 vs B0.
+_LEAD_WINDOW=12, top-8, frozen LEADI3 lead sets throughout.
+
+**P1-A control** (`_LEAD_UPSTREAM_W=0`, `_LEAD_BONUS=0.003`): ranking hash
+`9a9e872…`, reproduces the frozen LEADI3 fingerprint exactly (Δ vs B0
+identical to §refs). MEASURED FACT: the infra is byte-safe.
+
+**P1-B — upstream-only** (`_LEAD_BONUS=0`), first-pass BM25 score
+distribution first (median over 40 q): top1 22–34, r10 13–25, r50 8–20,
+r250 4–15, so coverage∈[0,1] · w with w∈{0.5,1,2,4,8} spans "nudge a tail
+doc a few ranks" to "near-dominating for a full-coverage doc".
+
+| Δ nDCG@10 vs B0 | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg | proxy | cat20 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **P1-A** final-only | +0.0013 | **+0.0095** | −0.0127 | +0.0046 | +0.0020 | +0.0006 | +0.0042 | **+0.0095** | −0.0028 | **+0.0012** | +0.0018 | 31 |
+| P1-B u0.5 | **−0.0072** | −0.0023 | −0.0026 | −0.0001 | 0.0 | 0.0 | +0.0007 | +0.0001 | −0.0040 | −0.0015 | −0.0019 | 5 |
+| P1-B u1.0 | −0.0064 | −0.0025 | −0.0042 | −0.0003 | +0.0005 | −0.0003 | +0.0013 | +0.0053 | −0.0059 | −0.0015 | −0.0020 | 10 |
+| P1-B u2.0 | +0.0044 | **−0.0098** | −0.0049 | −0.0005 | −0.0006 | −0.0004 | +0.0012 | +0.0042 | −0.0058 | −0.0013 | −0.0021 | 15 |
+| P1-B u4.0 | +0.0044 | **−0.0132** | −0.0030 | +0.0004 | 0.0 | −0.0002 | +0.0021 | +0.0031 | +0.0021 | −0.0012 | −0.0022 | 19 |
+| P1-B u8.0 | −0.0086 | −0.0091 | −0.0078 | +0.0023 | +0.0012 | +0.0005 | +0.0021 | **+0.0078** | −0.0013 | −0.0025 | −0.0037 | 27 |
+
+fingerprint dist to Aditya: B0 0.0600, P1-A **0.0574**, every P1-B
+0.064–0.073.
+
+**MEASURED FACT — P1-B (upstream-only) is a net negative at every weight.**
+- eqavg and proxy are *below B0* for all w (P1-A is above both).
+- **Touché is hurt monotonically** by upstream placement (−0.002 → −0.013),
+  the exact mirror of P1-A where Touché is the biggest gain (+0.0095).
+- No weight holds both public guardrails: u0.5/u1.0 fail TREC (0.734);
+  u2.0/u4.0 pass TREC but fail Touché (0.441/0.438 ≪ 0.450).
+- The only consistent positive is Cranfield (+0.003…+0.008 at w≥1) — and
+  it's smaller than P1-A's +0.0095, on a zero-weight diagnostic.
+- cat20 is *lower* than P1-A (5–27 vs 31): upstream perturbs less
+  catastrophically, it just doesn't help.
+
+**INFERENCE.** In B0's *plain-Okapi-BM25 + softmax-RM3* first pass, letting
+the title signal choose feedback docs pulls title-keyword-matching docs
+into the pseudo-relevant pool at the expense of genuine body-relevant
+docs. Touché — where PRF/RM3 expansion does the most work — is hit
+hardest. P1-A works precisely *because* it is a gentle final nudge that
+leaves B0's tuned feedback pipeline untouched. This does **not** by itself
+settle Phases 3–4: Aditya's first pass is BM25+ **and** raw-score feedback
+weighting, a differently-shaped distribution; the isolated test here is
+title-upstream into *our* pipeline, not his.
+
+**P1-C — upstream + final** (`_LEAD_UPSTREAM_W=w`, `_LEAD_BONUS=0.003`),
+Δ nDCG@10 vs B0 (9 collections, quora omitted):
+
+| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg(B0=.4191) | cat20 | Aditya-dist |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **P1-A** | +0.0013 | **+0.0095** | −0.0127 | +0.0046 | +0.0020 | +0.0006 | +0.0042 | +0.0095 | −0.0028 | **0.4204** | 31 | 0.0574 |
+| P1-C u0.5+f | −0.0026 | +0.0078 | −0.0123 | +0.0045 | +0.0012 | +0.0006 | +0.0039 | +0.0096 | −0.0037 | 0.4195 | 32 | 0.0601 |
+| P1-C u1.0+f | −0.0022 | +0.0030 | −0.0140 | +0.0041 | +0.0024 | +0.0003 | +0.0047 | **+0.0124** | −0.0029 | 0.4188 | 37 | **0.0518** |
+| P1-C u2.0+f | **+0.0068** | +0.0002 | −0.0131 | +0.0052 | −0.0002 | +0.0003 | +0.0054 | +0.0114 | −0.0068 | 0.4197 | 37 | 0.0577 |
+
+**MEASURED FACT — P1-C does not beat P1-A on the aggregate.** Every P1-C
+config has a lower equal-domain average than P1-A (0.4188–0.4197 vs
+0.4204) and a higher catastrophic count (32–37 vs 31). The upstream
+component **consistently erodes the Touché gain** (P1-A +0.0095 →
++0.0078 / +0.0030 / +0.0002 as w grows) — the same mechanism as P1-B.
+
+**INFERENCE, worth carrying forward.** `u1.0+f` is the closest any
+system has come to Aditya's public fingerprint (0.0518 vs P1-A 0.0574,
+B0 0.0600) — Touché 0.4539 (his 0.4533) and Cranfield 0.3136 (closes
+40% of the gap). `u2.0+f` gives TREC +0.0068 with Cranfield +0.0114. So
+the upstream title signal genuinely pulls our ranker toward Aditya's
+*classic-collection* behaviour — it just costs Touché **in our
+BM25/softmax-RM3 pipeline**. This is exactly the Phase 3/4 hypothesis:
+Aditya's first pass (BM25+ **and** raw-score `w_i = s_i/Σs_j` feedback
+weighting) is differently shaped and may absorb the upstream title signal
+without the Touché cost.
+
+### PHASE 1 VERDICT
+
+- **Ship decision: keep final-only LEADI3.** Upstream lead placement is a
+  net negative in B0's pipeline, alone and combined.
+- **Research decision: proceed to Phases 2–4.** Phase 1 shows the
+  upstream title→feedback interaction is *real and large*, and moves us
+  toward Aditya's fingerprint; the open question is whether BM25+ /
+  raw-weighting change its sign. The infra (`LeadUpstream`,
+  `set_lead_terms`, `_LEAD_UPSTREAM_W`) carries into Phases 3–4.
+- Immutable references unchanged: B0, LEADI3 (`leadi3-frozen`),
+  best-new = none yet.
+
+---
+
+## PHASE 2 — true 2-bit title TF
+
+**HYPOTHESIS.** Aditya stores title *tf* (2-bit), not just membership.
+Weighting each lead term's contribution to the (final-position, where it
+works) bonus by its saturated first-12-token tf — `min(tf, 3)` — instead
+of a flat 1 may sharpen the signal (a query term that is genuinely the
+document's topic tends to repeat in the lead).
+
+**BASE**: `leadi3-frozen` final-only bonus (P1-A).
+**ONLY VARIABLE**: lead-term weight in the coverage numerator —
+`idf(t)·1` (membership, LEADI3) vs `idf(t)·g(min(tf_lead(t,d), 3))` for a
+tiny grid of `g` (e.g. g(x)=x, g(x)=1+ln x, g(x)=sqrt(x)).
+**HELD CONSTANT**: top-8 lead selection, window 12, final-only placement,
+`_LEAD_BONUS` scale swept narrowly, all B0 params.
+
+Tested first with harness-injected tf (no persisted-format change) —
+`capture_lead_tokens` already returns the token list, so tf is a
+`Counter` over the first 12 tokens.
+
+### Results
+
 _(pending)_
 
 ---
 
-## PHASE 2 — true 2-bit title TF          _(gated on Phase 1)_
-## PHASE 3 — BM25+ in the title-aware pipeline   _(gated)_
+## PHASE 3 — BM25+ + upstream title as the first pass feeding feedback   _(gated)_
 ## PHASE 4 — raw vs softmax feedback weighting after the correct first pass  _(gated)_
 ## PHASE 5 — Aditya-style score-level BM25/RM3 mixing   _(gated)_
 ## PHASE 6 — analyzer deltas (query stopwords)   _(lowest priority)_
