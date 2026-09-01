@@ -255,6 +255,17 @@ _LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}; from LEADI4 or a r
 _LEAD_TF_G = None         # resolved g callable (set from _LEAD_TF_MODE at load, or injected)
 _LEAD_CPP_READY = False   # systems Phase 4: final bonus runs in C++ (Index.lead_bonuses)
 
+# --- SELECTIVE-GATING follow-up (LEAD_SELECTIVE_GATING_LOG.md). A query-level
+# gate: apply the lead bonuses only when the fused HEAD is already lead-dense
+# (>= _LEAD_GATE_T of the pre-bonus fused top-10 have a lead-window match).
+# The forensic finding is that a diffuse / absent lead signal in the pool
+# means the bonus is only perturbing fusion noise -- most of LEADI5's SciFact
+# blemish comes from those queries. LODO-validated (leave-one-dataset-out over
+# BEIR-7, threshold fold-invariant at 0.4). None = OFF, byte-identical to the
+# frozen LEADI5 ranking (`9cf557b7`); "hit10" = gate on.
+_LEAD_GATE_MODE = None
+_LEAD_GATE_T = 0.4
+
 
 # Name of the single persisted artifact build_index() leaves in index_dir.
 # The C++ v4 binary files are compressed into it (submission/index_pack.py:
@@ -430,6 +441,29 @@ def _lead_bonus(qid_idf: dict, qmass: float, docs) -> dict:
     return out
 
 
+def _lead_gate(prf_ranked, rm3_ranked, bm25_ranked, lead_bonus):
+    """Query-level lead gate (LEAD_SELECTIVE_GATING_LOG.md). Returns
+    `lead_bonus` unchanged if the pre-bonus fused top-10 is lead-dense
+    enough, else {} (drop every lead bonus for this query). Off unless
+    _LEAD_GATE_MODE is set -- the frozen path never calls this."""
+    if _LEAD_GATE_MODE != "hit10" or not lead_bonus:
+        return lead_bonus
+    c = _FUSION_C
+    fused = {}
+    if bm25_ranked and _FUSION_W_BM25:
+        for rank, (d, _s) in enumerate(bm25_ranked, start=1):
+            fused[d] = fused.get(d, 0.0) + _FUSION_W_BM25 / (c + rank)
+    for rank, (d, _s) in enumerate(prf_ranked, start=1):
+        fused[d] = fused.get(d, 0.0) + _FUSION_W_PRF2 / (c + rank)
+    for rank, (d, _s) in enumerate(rm3_ranked, start=1):
+        fused[d] = fused.get(d, 0.0) + _FUSION_W_RM3 / (c + rank)
+    top = sorted(fused.items(), key=lambda ds: (-ds[1], ds[0]))[:10]
+    if not top:
+        return lead_bonus
+    hit = sum(1 for d, _ in top if d in lead_bonus) / len(top)
+    return lead_bonus if hit >= _LEAD_GATE_T else {}
+
+
 def _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked=None, lead_bonus=None):
     """score(d) = wb/(c+rank_bm25) + wp/(c+rank_prf2) + wr/(c+rank_rm3)
     [ + lead_bonus(d) ]; higher = better. Docs missing from an arm just
@@ -519,4 +553,6 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
             lb = {d: b for d, b in zip(cl, bonuses) if b}
         elif _LEAD:
             lb = _lead_bonus(qid_idf, qmass, cand)
+        if _LEAD_GATE_MODE and lb:
+            lb = _lead_gate(prf_ranked, rm3_ranked, bm25_ranked, lb)
     return _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked, lb)
