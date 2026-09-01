@@ -180,16 +180,18 @@ probed-quality-known ranking for a sub-noise aggregate gain — plain
 
 ## Clean-room artifact
 
-Branch **`student-aditya-gated`**, tag **`leadi5-gated-frozen`** (commit
-`92a2e1b`). The only functional change vs `leadi5-systems-frozen`:
-`_LEAD_GATE_MODE = None → "hit10"` in `submission/retrieve.py` (plus the
-two campaign logs + harness). No C++, no index format, no
-PRF2/RM3/BM25/analyzer/lead-storage/build-pipeline change.
+Branch **`student-aditya-gated`**, tag **`leadi5-gated-frozen`**. The only
+functional change vs `leadi5-systems-frozen`: `_LEAD_GATE_MODE = None →
+"hit10"` in `submission/retrieve.py` (plus the two campaign logs +
+harness). No C++, no index format, no PRF2/RM3/BM25/analyzer/lead-storage
+/build-pipeline change. The commit SHA is not pinned here (it moves when
+this file is re-committed); the tag, the ranking hash `68ad319a`, and the
+probe-zip sha256 recorded alongside the tag are the stable identifiers.
 
-Probe zip: **`col764_a1/tmp2/2023CS10076_leadi5_gated_probe.zip`**
-sha256 **`d5609edbf0e4887b239d29c7762f38f8715e1221a7b5984a08260be379641246`**
-(built with Windows git; `git archive leadi5-gated-frozen` reproduces it
-byte-for-byte, 3×).
+Probe zip: **`col764_a1/tmp2/2023CS10076_leadi5_gated_probe.zip`** —
+`git archive leadi5-gated-frozen`, built with Windows git, reproducible
+byte-for-byte; its sha256 is recorded in the tag annotation and the
+project memory.
 
 Clean-room (canonical zip → fresh extract → clean compile from source →
 graded benchmark, `tmp/cleanroom_gated2.sh`):
