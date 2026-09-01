@@ -205,10 +205,10 @@ PYBIND11_MODULE(_core, m) {
                 double bn, int fd, int ft, double lam, double mu, int pmode, double temp, double rank_c,
                 double idf_weight, double min_support, int adapt_target, bool qmass_rescale, int min_df,
                 double max_df_frac, double weight_cap, int first_pass_depth, int rescore_pool,
-                int fb_terms_per_doc) {
+                int fb_terms_per_doc, double bmp_delta) {
                  return rm3_lab(idx, query, k, k1f, bf, k1n, bn, fd, ft, lam, mu, pmode, temp, rank_c,
                                 idf_weight, min_support, adapt_target, qmass_rescale, min_df, max_df_frac,
-                                weight_cap, first_pass_depth, rescore_pool, fb_terms_per_doc);
+                                weight_cap, first_pass_depth, rescore_pool, fb_terms_per_doc, bmp_delta);
              },
              py::arg("query"), py::arg("k"), py::arg("k1f") = 1.8, py::arg("bf") = 0.6, py::arg("k1n") = 1.8,
              py::arg("bn") = 0.6, py::arg("feedback_docs") = 5, py::arg("feedback_terms") = 10,
@@ -216,7 +216,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("temp") = 1.0, py::arg("rank_c") = 60.0, py::arg("idf_weight") = 0.0,
              py::arg("min_support") = 0.0, py::arg("adapt_target") = 0, py::arg("qmass_rescale") = true,
              py::arg("min_df") = 0, py::arg("max_df_frac") = 0.0, py::arg("weight_cap") = 0.0,
-             py::arg("first_pass_depth") = 0, py::arg("rescore_pool") = 0, py::arg("fb_terms_per_doc") = 0)
+             py::arg("first_pass_depth") = 0, py::arg("rescore_pool") = 0, py::arg("fb_terms_per_doc") = 0,
+             py::arg("bmp_delta") = 0.0)
         .def("rm3_diagnostics",
              [](const InvertedIndex& idx, const std::string& query, double k1, double b, int feedback_docs,
                 int feedback_terms, double lambda_orig, double mu, double temp, bool rank_weight, double rank_c,

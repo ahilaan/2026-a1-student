@@ -47,7 +47,7 @@ PW = {"trec-covid-local": .15, "touche-v2": .20, "fiqa": .20, "scifact": .15,
 
 LAB = dict(k1f=1.8, bf=0.6, k1n=1.8, bn=0.6, F=50, M=15, lam=0.5, mu=1000.0,
            post=0, temp=1.0, rank_c=60.0, idf=0.5, minsup=0.15, adapt=15,
-           qmass=1, min_df=0, max_df=0.0, wcap=0.0, fp_depth=0, pool=500, fbtpd=0)
+           qmass=1, min_df=0, max_df=0.0, wcap=0.0, fp_depth=0, pool=500, fbtpd=0, bmp=0.0)
 
 
 def _files(n):
@@ -61,7 +61,7 @@ def _lab(cpp, text, cfg):
     return [d for d, _ in cpp.rm3_lab(
         text, 200, p["k1f"], p["bf"], p["k1n"], p["bn"], p["F"], p["M"], p["lam"], p["mu"],
         p["post"], p["temp"], p["rank_c"], p["idf"], p["minsup"], p["adapt"], bool(p["qmass"]),
-        p["min_df"], p["max_df"], p["wcap"], p["fp_depth"], p["pool"], p["fbtpd"])]
+        p["min_df"], p["max_df"], p["wcap"], p["fp_depth"], p["pool"], p["fbtpd"], p["bmp"])]
 
 
 def _armR(cpp, text):
@@ -72,6 +72,30 @@ def _armR(cpp, text):
         False, 60.0, F._RM3_IDF_WEIGHT, F._RM3_MIN_SUPPORT, F._PRF2_RESCORE_POOL,
         F._RM3_ADAPT_TARGET, 1.0, 0.0, 0.0, 0.0, 0.25)
     return [d for d, _ in r]
+
+
+def _rrf(arms, c=60.0, depth=100, k=200):
+    agg = {}
+    for ids, w in arms:
+        if not w:
+            continue
+        for i, d in enumerate(ids[:depth], 1):
+            agg[d] = agg.get(d, 0.0) + w / (c + i)
+    return [d for d, _ in sorted(agg.items(), key=lambda x: (-x[1], x[0]))[:k]]
+
+
+def _br(cpp, text, cfg):
+    """Phase A': B0 minus the PRF2 arm -- RRF(original-query BM25(+) arm, RM3
+    arm), keeping the BM25 anchor. RM3 arm = B0's regime (== _armR) unless
+    lab knobs are given. BM25+ delta `bmp` applied to both arms."""
+    wb, wr = cfg.get("wb", 0.30), cfg.get("wr", 0.65)
+    dlt = cfg.get("bmp", 0.0)
+    bm = [d for d, _ in cpp.bm25_score(text, 200, F._BM25_K1, F._BM25_B)] if dlt <= 0 else \
+         [d for d, _ in cpp.bm25plus_score(text, 200, F._BM25_K1, F._BM25_B, dlt)]
+    rm = _armR(cpp, text) if not any(kk in cfg for kk in
+                                     ("F", "M", "lam", "mu", "post", "pool", "bn", "fbtpd", "bmp")) \
+        else _lab(cpp, text, cfg)
+    return _rrf([(bm, wb), (rm, wr)], cfg.get("c", 60.0), cfg.get("depth", 100))
 
 
 def _B0(cpp, text):
@@ -107,6 +131,7 @@ def build_cache(names, cfgs, tag):
                 k = c["kind"]
                 row[c["name"]] = (_B0(cpp, text) if k == "B0" else
                                   _armR(cpp, text) if k == "armR" else
+                                  _br(cpp, text, c) if k == "br" else
                                   _lab(cpp, text, c))
             out[qid] = row
         (outdir / f"{n}.json").write_text(json.dumps(out), encoding="utf-8")

@@ -1,0 +1,19 @@
+[
+ { "name": "B0",          "kind": "B0" },
+ { "name": "armR",        "kind": "armR" },
+ { "name": "Ap20_100",    "kind": "br", "wb": 0.20, "wr": 1.00 },
+
+ { "name": "d25_sm",      "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.25, "post": 0, "pool": 0 },
+ { "name": "d50_sm",      "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.50, "post": 0, "pool": 0 },
+ { "name": "d100_sm",     "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 1.00, "post": 0, "pool": 0 },
+ { "name": "d25_raw",     "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.25, "post": 3, "pool": 0 },
+ { "name": "d50_raw",     "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.50, "post": 3, "pool": 0 },
+ { "name": "d100_raw",    "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 1.00, "post": 3, "pool": 0 },
+
+ { "name": "d50_sm_w20",  "kind": "br", "wb": 0.20, "wr": 1.00, "bmp": 0.50, "post": 0, "pool": 0 },
+ { "name": "d50_raw_w20", "kind": "br", "wb": 0.20, "wr": 1.00, "bmp": 0.50, "post": 3, "pool": 0 },
+ { "name": "d50_sm_p250", "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.50, "post": 0, "pool": 250 },
+ { "name": "d50_raw_p250","kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.50, "post": 3, "pool": 250 },
+ { "name": "d50_raw_F20", "kind": "br", "wb": 0.30, "wr": 0.65, "bmp": 0.50, "post": 3, "pool": 0, "F": 20 },
+ { "name": "d50_raw_F20p250","kind": "br","wb": 0.30, "wr": 0.65, "bmp": 0.50, "post": 3, "pool": 250, "F": 20 }
+]

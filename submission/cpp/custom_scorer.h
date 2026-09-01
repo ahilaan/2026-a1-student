@@ -283,7 +283,7 @@ std::vector<std::pair<std::string, double>> rm3_lab(
         int feedback_docs, int feedback_terms, double lambda_orig, double mu, int posterior_mode, double temp,
         double rank_c, double idf_weight, double min_support, int adapt_target, bool qmass_rescale,
         int min_df, double max_df_frac, double weight_cap, int first_pass_depth, int rescore_pool,
-        int fb_terms_per_doc = 0);
+        int fb_terms_per_doc = 0, double bmp_delta = 0.0);
 
 // Research-only: run corrected RM3 with the same math as rm3_score and
 // return its full internal state (Rm3Diag). Used by

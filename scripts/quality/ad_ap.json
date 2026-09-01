@@ -1,0 +1,12 @@
+[
+ { "name": "B0",        "kind": "B0" },
+ { "name": "armR",      "kind": "armR" },
+ { "name": "H1",        "kind": "lab", "F": 7, "M": 10, "lam": 0.68, "mu": 300.0, "bn": 0.48, "pool": 0, "post": 0 },
+ { "name": "Ap_30_65",  "kind": "br", "wb": 0.30, "wr": 0.65 },
+ { "name": "Ap_50_65",  "kind": "br", "wb": 0.50, "wr": 0.65 },
+ { "name": "Ap_65_65",  "kind": "br", "wb": 0.65, "wr": 0.65 },
+ { "name": "Ap_100_100","kind": "br", "wb": 1.00, "wr": 1.00 },
+ { "name": "Ap_20_100", "kind": "br", "wb": 0.20, "wr": 1.00 },
+ { "name": "Ap_40_100", "kind": "br", "wb": 0.40, "wr": 1.00 },
+ { "name": "Ap_50_100", "kind": "br", "wb": 0.50, "wr": 1.00 }
+]

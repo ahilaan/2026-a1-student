@@ -510,7 +510,7 @@ namespace {
 // drift apart.
 void accumulate_bm25(const InvertedIndex& index, const std::unordered_map<std::string, double>& term_weights,
                       double k1, double b, std::vector<double>& scratch, std::vector<uint8_t>& flags,
-                      std::vector<uint32_t>& touched) {
+                      std::vector<uint32_t>& touched, double plus_delta = 0.0) {
     const uint32_t N = index.num_docs();
     // K_d = k1*(1-b+b*dl/avgdl) precomputed once per doc (PLAN P12 §17.4):
     // the matched-posting denominator is then just tf + Kd[doc].
@@ -532,7 +532,13 @@ void accumulate_bm25(const InvertedIndex& index, const std::unordered_map<std::s
                 flags[doc] = 1;
                 touched.push_back(doc);
             }
+            // BM25+ (Lv & Zhai 2011): a flat delta added to the normalised
+            // tf component for every matched term, lower-bounding a match's
+            // contribution regardless of document length. The base term is
+            // written exactly as before so plus_delta == 0 is bit-identical
+            // to Okapi BM25 (the fusion byte-identity test depends on this).
             scratch[doc] += idf_w * (tf * k1p1) / (tf + Kd[doc]);
+            if (plus_delta != 0.0) scratch[doc] += idf_w * plus_delta;
         }
     }
 }
@@ -701,14 +707,15 @@ namespace {
 // id, score) pairs, score-descending. Leaves scratch/flags clean.
 std::vector<std::pair<uint32_t, double>> feedback_set(const InvertedIndex& index,
                                                       const std::unordered_map<std::string, uint32_t>& orig_qtf,
-                                                      double k1, double b, int feedback_docs) {
+                                                      double k1, double b, int feedback_docs,
+                                                      double plus_delta = 0.0) {
     std::unordered_map<std::string, double> orig_weights;
     for (auto& kv : orig_qtf) orig_weights[kv.first] = static_cast<double>(kv.second);
 
     std::vector<double>& scratch = index.score_scratch();
     std::vector<uint8_t>& flags = index.touched_flags();
     std::vector<uint32_t> touched;
-    accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched);
+    accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched, plus_delta);
 
     std::vector<std::pair<uint32_t, double>> initial;
     initial.reserve(touched.size());
@@ -733,11 +740,11 @@ std::vector<std::pair<uint32_t, double>> feedback_set(const InvertedIndex& index
 // `weights` (term string -> weight), top k by external id.
 std::vector<std::pair<std::string, double>> weighted_bm25_topk(const InvertedIndex& index,
                                                                const std::unordered_map<std::string, double>& weights,
-                                                               double k1, double b, int k) {
+                                                               double k1, double b, int k, double plus_delta = 0.0) {
     std::vector<double>& scratch = index.score_scratch();
     std::vector<uint8_t>& flags = index.touched_flags();
     std::vector<uint32_t> touched;
-    accumulate_bm25(index, weights, k1, b, scratch, flags, touched);
+    accumulate_bm25(index, weights, k1, b, scratch, flags, touched, plus_delta);
 
     std::vector<std::pair<uint32_t, double>> scored;
     scored.reserve(touched.size());
@@ -793,7 +800,7 @@ std::vector<std::pair<uint32_t, double>> weighted_bm25_pool_internal(
 
 std::vector<std::pair<std::string, double>> weighted_bm25_pool(
         const InvertedIndex& index, const std::unordered_map<std::string, double>& weights,
-        double k1, double b, int k, const std::vector<uint32_t>& pool) {
+        double k1, double b, int k, const std::vector<uint32_t>& pool, double plus_delta = 0.0) {
     index.ensure_forward_index();
     const std::vector<double>& Kd = index.bm25_doc_denom(k1, b);
     const double k1p1 = k1 + 1.0;
@@ -813,6 +820,7 @@ std::vector<std::pair<std::string, double>> weighted_bm25_pool(
             if (it == widf.end()) continue;
             const double tf = static_cast<double>(term_tf.second);
             s += it->second * (tf * k1p1) / (tf + Kd[doc]);
+            if (plus_delta != 0.0) s += it->second * plus_delta;
         }
         scored.emplace_back(doc, s);
     }
@@ -1024,7 +1032,7 @@ std::vector<std::pair<std::string, double>> rm3_lab(
         int feedback_docs, int feedback_terms, double lambda_orig, double mu, int posterior_mode, double temp,
         double rank_c, double idf_weight, double min_support, int adapt_target, bool qmass_rescale,
         int min_df, double max_df_frac, double weight_cap, int first_pass_depth, int rescore_pool,
-        int fb_terms_per_doc) {
+        int fb_terms_per_doc, double bmp_delta) {
     std::vector<std::string> orig_tokens = index.analyze(query);
     if (orig_tokens.empty() || k <= 0) return {};
     std::unordered_map<std::string, uint32_t> orig_qtf;
@@ -1032,11 +1040,11 @@ std::vector<std::pair<std::string, double>> rm3_lab(
     const double total_q = static_cast<double>(orig_tokens.size());
 
     const int depth = std::max({feedback_docs, first_pass_depth, rescore_pool});
-    auto initial = feedback_set(index, orig_qtf, k1f, bf, depth);
+    auto initial = feedback_set(index, orig_qtf, k1f, bf, depth, bmp_delta);
 
     std::unordered_map<std::string, double> final_weights;
     for (auto& kv : orig_qtf) final_weights[kv.first] = static_cast<double>(kv.second);
-    if (initial.empty()) return weighted_bm25_topk(index, final_weights, k1n, bn, k);
+    if (initial.empty()) return weighted_bm25_topk(index, final_weights, k1n, bn, k, bmp_delta);
 
     const int F = std::min<int>(feedback_docs, static_cast<int>(initial.size()));
     std::vector<double> pdq(F);
@@ -1163,9 +1171,9 @@ std::vector<std::pair<std::string, double>> rm3_lab(
         const int np = std::min<int>(rescore_pool, static_cast<int>(initial.size()));
         pool.reserve(np);
         for (int i = 0; i < np; ++i) pool.push_back(initial[i].first);
-        return weighted_bm25_pool(index, final_weights, k1n, bn, k, pool);
+        return weighted_bm25_pool(index, final_weights, k1n, bn, k, pool, bmp_delta);
     }
-    return weighted_bm25_topk(index, final_weights, k1n, bn, k);
+    return weighted_bm25_topk(index, final_weights, k1n, bn, k, bmp_delta);
 }
 
 Rm3Diag rm3_diagnostics(const InvertedIndex& index, const std::string& query, double k1, double b, int feedback_docs,
