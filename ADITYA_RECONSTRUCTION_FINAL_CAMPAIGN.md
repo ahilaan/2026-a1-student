@@ -407,11 +407,79 @@ posterior — current softmax `exp((s_i-s_max)/temp)` vs
 everything. (`r_rank_weight` already switches the posterior; add a raw
 mode, or reuse `rm3_lab posterior_mode 3` semantics inside the fusion.)
 
-### Results
-_(pending)_
+**BASE**: `student-aditya-recon`. **ONLY VARIABLE**: RM3 feedback-doc
+posterior — softmax `exp((s_i−s_max)/temp)` (frozen) vs raw
+`max(s_i,0)/Σ max(s_j,0)` (`_RM3_RAW_POSTERIOR`). **HELD CONSTANT**: F, M,
+λ, μ, δ, upstream w, the P2 tf bonus, everything. Crossed with the P1/P3
+"Aditya ingredients" (upstream title u∈{0,1,2}, δ∈{0,0.5}) so raw
+weighting is tested where the score distribution has his structure.
 
-## PHASE 5 — Aditya-style score-level BM25/RM3 mixing   _(gated on 1–4)_
-## PHASE 6 — analyzer deltas (query stopwords)   _(lowest priority)_
+### Results — Δ nDCG@10 vs B0 (ref candidate = P2_rsqrt2)
+
+| | TREC | Touché | SciFact | FiQA | NFC | ArguAna | SCIDOCS | Cranf | CACM | eqavg | MAP_eq | cat20 | Ad-dist |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **P2_rsqrt2** | +0.0022 | +0.0119 | −0.0129 | +0.0058 | +0.0012 | +0.0004 | +0.0056 | +0.0096 | −0.0016 | **0.4211** | **0.2057** | 33 | 0.0588 |
+| P4 raw | −0.0001 | +0.0095 | −0.0192 | +0.0012 | −0.0001 | **−0.0336** | +0.0038 | +0.0013 | −0.0122 | 0.4135 | 0.1998 | **171** | 0.0948 |
+| P4 raw + u1.0 | −0.0141 | +0.0054 | −0.0194 | +0.0010 | −0.0010 | −0.0339 | +0.0046 | +0.0018 | −0.0099 | 0.4109 | 0.1992 | 174 | 0.1029 |
+| P4 raw + u2.0 | −0.0024 | −0.0057 | −0.0188 | −0.0011 | −0.0024 | −0.0338 | +0.0031 | +0.0015 | −0.0128 | 0.4103 | 0.1982 | 178 | 0.0982 |
+| P4 raw + δ.5 | −0.0117 | **+0.0221** | −0.0174 | −0.0014 | −0.0003 | −0.0356 | +0.0030 | +0.0011 | −0.0159 | 0.4132 | 0.2006 | 185 | 0.1243 |
+| P4 raw + δ.5 + u1 | −0.0123 | +0.0158 | −0.0171 | −0.0017 | +0.0005 | −0.0356 | +0.0027 | +0.0003 | −0.0112 | 0.4122 | 0.2001 | 185 | 0.1143 |
+| P4 raw + δ.5 + u2 | −0.0067 | +0.0117 | −0.0168 | −0.0025 | −0.0022 | −0.0358 | +0.0028 | +0.0010 | −0.0138 | 0.4120 | 0.1998 | 184 | 0.1068 |
+
+**MEASURED FACT — raw feedback-doc weighting is a decisive net negative at
+EVERY combination — the campaign's core hypothesis, tested faithfully on
+the title-aware first pass, fails.**
+- eqavg 0.4103–0.4135 (B0 0.4191, P2_rsqrt2 0.4211); MAP_eq → ~0.199.
+- **ArguAna craters −0.034** (matches the v2 forensics "ArguAna −0.10"):
+  raw weighting concentrates the RM3 posterior on the top 1–2 feedback
+  docs, fatal where relevance is spread.
+- **cat20 explodes 33 → 171–185** — 5×, the worst of the whole campaign.
+- SciFact −0.017…−0.019 (worse than P2's −0.013).
+- The one upside — `raw + δ.5` Touché **0.4730 (+0.0221)**, the highest
+  Touché of anything tested — comes with cat20 185 and eqavg 0.4132.
+- **Aditya fingerprint distance 0.095–0.124 — 2× *worse* than B0's
+  0.060.** Raw weighting moves us AWAY from his public numbers, not
+  toward them.
+
+**INFERENCE (confirms the corrected v2 forensics, now on the fullest
+reconstruction).** `w_i = s_i/Σ_j s_j` works *for Aditya* because his
+pipeline (BM25+ first pass, top-250 local rerank, full second pass) is
+built end-to-end around it. Our BM25/softmax-RM3 feedback model is tuned
+around softmax; raw weighting breaks it regardless of what upstream
+ingredients (BM25+, title) we add.
+
+**PHASE 4 VERDICT: raw feedback-doc weighting rejected, decisively.**
+
+## PHASE 5 — Aditya-style score-level BM25/RM3 mixing
+
+**GATE (from the brief): "Only if Phases 1–4 produce a credible
+title-aware first-pass system."**
+
+**GATE NOT MET.** Phase 1 (upstream lead), Phase 3 (BM25+) and Phase 4
+(raw weighting) are each net-negative in our pipeline, and every
+combination of them is worse than `P2_rsqrt2` on the equal-domain average
+and much worse on the catastrophic-query count. There is no title-aware
+first-pass system to anchor a score-level BM25/RM3 mix onto.
+
+**PHASE 5 VERDICT: not run.** A score-level mix (replacing B0's rank-level
+RRF) would be a broad ranking-architecture change with no title-aware
+first pass motivating it — exactly the "restart a broad ranking search"
+the brief forbids. B0's RRF stays.
+
+## PHASE 6 — analyzer delta (query stopwords)
+
+**MEASURED FACT: no-op.** Aditya stops question words
+(what/how/which/who). Our analyzer's NLTK-style stopword list
+(`submission/cpp/analyzer.cpp` `stopword_set()`) **already contains**
+`what, when, where, which, while, who, whom, why, how` — and
+`remove_stopwords=True` is applied identically on the index and query
+side. So this analyzer delta is already present in B0; **0 evaluation
+queries would change.** The only remaining analyzer difference (Aditya
+retains single letters and the token `don`; we drop single letters) is
+untested — no signal it would help, and the brief bars a corpus rebuild
+without a proven ranking hypothesis.
+
+**PHASE 6 VERDICT: nothing to do.**
 
 ---
 
