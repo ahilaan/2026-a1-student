@@ -216,6 +216,11 @@ _LEAD_TOPK = 8            # highest-IDF lead term ids kept per doc (storage cap)
 # weight is unrelated to _LEAD_BONUS -- sweep it separately.
 _LEAD_UPSTREAM_W = 0.0
 
+# --- PHASE 3 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): BM25+ delta on the
+# first-pass BM25 that feeds feedback selection (feedback_set only -- the
+# final RM3/PRF2 expansion rescore stays plain BM25). 0 = off.
+_BMP_DELTA = 0.0
+
 _INDEX: Optional[InvertedIndex] = None
 _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled/absent
 _LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for the upstream bonus)
@@ -471,6 +476,7 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         p_emit_bm25=True,
         lead_upstream_w=_LEAD_UPSTREAM_W if up_ids else 0.0,
         lead_q_ids=up_ids, lead_q_idf=up_idf, lead_q_mass=qmass,
+        bmp_delta=_BMP_DELTA,
     )
     if not prf_ranked and not rm3_ranked:
         return bm25_ranked[:k]

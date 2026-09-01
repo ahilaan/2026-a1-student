@@ -309,9 +309,30 @@ gain survives, persist a 2-bit tf per lead term (LEADI4).
 with `min(tf,2)^½`. New best-offline candidate:
 `_LEAD_BONUS=0.003, _LEAD_TF_MODE=repeat_sqrt2`.
 
-### LEADI4 persisted candidate — real build
+### LEADI4 persisted candidate — real build (MEASURED FACT)
 
-_(pending)_
+`_LEAD_TF_MODE = "repeat_sqrt2"` (g = 1 if tf<2 else √2), TREC-COVID:
+
+```
+nDCG@10        0.74085 (B0) -> 0.74219 (LEADI3) -> 0.74310 (LEADI4 rsqrt2)
+MAP@10         0.019517     -> 0.019652        -> 0.019685
+ranking_sha256 9cf557b79b793fef679bca264699130fcc0c021e77efffd9a3ac995d626ef2ad  (deterministic)
+index.pack     16,397,770 (+4.74%) -> 16,492,122 (+5.34%)   [lead.bin +94 KB in-pack, LEADI4]
+build          10.7 s   query median 3.0 ms   p95 4.5 ms
+```
+
+`_LEAD_TF_MODE = None` on the same code path -> hash `9a9e872…` +
+`16,397,770 B` **exact** (LEADI4 is a strict superset of LEADI3).
+
+Persisted LEADI4 == research-injected tf: **byte-identical nDCG/MAP on all
+9 collections** (`p2persist`), so the sweep numbers transfer.
+
+**New best offline candidate: `student-aditya-recon` `_LEAD_BONUS=0.003,
+_LEAD_TF_MODE=repeat_sqrt2`** — eqavg 0.4211 (+0.0020 vs B0, +0.0007 vs
+LEADI3), MAP_eq 0.2057 (= B0, > LEADI3), Touché 0.4628 (> Aditya), CACM
+regression halved, cat20 33. The gain is small; p95 latency 4.5 ms is
+close to the ~4 ms preference (watch it). Immutable refs: B0,
+`leadi3-frozen`, **best-new = recon HEAD `266fa87`**.
 
 ---
 

@@ -77,6 +77,24 @@ CONFIGS = {
         ("P2_tf_x_b.004",   0.0, 0.004, "x"),
         ("P2_tf_x_b.002",   0.0, 0.002, "x"),
     ],
+    # (name, _LEAD_UPSTREAM_W, _LEAD_BONUS, g-key, _BMP_DELTA)
+    "p3": [
+        ("B0",            0.0, 0.0,   None, 0.0),
+        ("P2_rsqrt2",     0.0, 0.003, "min2^.5", 0.0),
+        ("P3_d.25",       0.0, 0.003, "min2^.5", 0.25),
+        ("P3_d.5",        0.0, 0.003, "min2^.5", 0.5),
+        ("P3_d1.0",       0.0, 0.003, "min2^.5", 1.0),
+        ("P3_d.5_noTF",   0.0, 0.003, None,      0.5),
+        ("P3_d.5_u1",     1.0, 0.003, "min2^.5", 0.5),
+        ("P3_d.5_u2",     2.0, 0.003, "min2^.5", 0.5),
+        ("P3_d1_u1",      1.0, 0.003, "min2^.5", 1.0),
+    ],
+    "p2persist": [
+        ("B0",               0.0, 0.0,    None),
+        ("P1-A_membership",  0.0, 0.003,  None),
+        ("P2_inj_min2^.5",   0.0, 0.003,  "min2^.5"),
+        ("P2_persist_rsqrt2", 0.0, 0.003, "mode:repeat_sqrt2"),
+    ],
     "p2b": [
         ("B0",              0.0, 0.0,    None),
         ("P1-A_membership", 0.0, 0.003,  None),
@@ -150,8 +168,8 @@ def _lead_tf_map(cpp, corpus_path, window=12, cap=3):
 
 
 def run_configs(configs, tag):
-    configs = [(c + (None,))[:4] for c in configs]  # tolerate 3- or 4-tuples
-    need_tf = any(g is not None for _, _, _, g in configs)
+    configs = [(c + (None, 0.0))[:5] for c in configs]  # (name, uw, fb, g, bmp)
+    need_tf = any(g is not None and not str(g).startswith("mode:") for _, _, _, g, _ in configs)
     qrels_c = {n: read_qrels(str(_files(n)[1])) for n in DS}
     queries_c = {n: [(qid, t) for qid, t in read_queries(str(_files(n)[0])) if qid in qrels_c[n]]
                  for n in DS}
@@ -160,12 +178,13 @@ def run_configs(configs, tag):
     pq = {nm: {} for nm, *_ in configs}
     for n in DS:
         tf_map = None
-        for nm, uw, fb, g in configs:
+        for nm, uw, fb, g, bmp in configs:
             # g of form "mode:<key>" -> exercise the PERSISTED LEADI4 path
             # (_LEAD_TF_MODE set before load_index); else inject a tf map.
             persist = isinstance(g, str) and g.startswith("mode:")
             R._LEAD_UPSTREAM_W = uw
             R._LEAD_BONUS = fb
+            R._BMP_DELTA = bmp
             R._LEAD_TF_MODE = g[5:] if persist else None
             R.load_index(str(INDEX_ROOT / INDEX_DIR[n]))
             R._LEAD_TF_MODE = None
@@ -187,6 +206,8 @@ def run_configs(configs, tag):
         print(f"  {n} done", flush=True)
     R._LEAD_TF = {}
     R._LEAD_TF_G = None
+    R._BMP_DELTA = 0.0
+    R._LEAD_UPSTREAM_W = 0.0
 
     ref = configs[0][0]
     beir = [n for n in DS if n not in CLASSIC]
@@ -247,11 +268,12 @@ def main():
         build_tf()
     if a.configs or a.extra:
         cfgs = list(CONFIGS.get(a.configs, []))
-        for spec in [s for s in a.extra.split(",") if s]:
-            parts = spec.split(":")
+        for spec in [s for s in a.extra.split(";") if s]:
+            parts = spec.split(",")
             nm, uw, fb = parts[0], float(parts[1]), float(parts[2])
             g = parts[3] if len(parts) > 3 and parts[3] else None
-            cfgs.append((nm, uw, fb, g))
+            bmp = float(parts[4]) if len(parts) > 4 and parts[4] else 0.0
+            cfgs.append((nm, uw, fb, g, bmp))
         run_configs(cfgs, a.configs or "adhoc")
 
 

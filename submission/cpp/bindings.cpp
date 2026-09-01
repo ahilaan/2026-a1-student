@@ -287,7 +287,7 @@ PYBIND11_MODULE(_core, m) {
                 int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
                 double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma, bool p_emit_bm25,
                 double lead_upstream_w, std::vector<uint32_t> lead_q_ids, std::vector<double> lead_q_idf,
-                double lead_q_mass) -> py::object {
+                double lead_q_mass, double bmp_delta) -> py::object {
                  LeadUpstream lu;
                  lu.w = lead_upstream_w;
                  lu.q_ids = std::move(lead_q_ids);
@@ -297,7 +297,7 @@ PYBIND11_MODULE(_core, m) {
                  auto res = prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid,
                                                   p_wm, r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms,
                                                   rescore_pool, r_adapt_target, p_stab_demote, p_anchor_eta,
-                                                  p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma, lp);
+                                                  p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma, lp, bmp_delta);
                  if (p_emit_bm25)
                      return py::make_tuple(std::get<0>(res), std::get<1>(res), std::get<2>(res));
                  return py::make_tuple(std::get<0>(res), std::get<1>(res));
@@ -312,7 +312,8 @@ PYBIND11_MODULE(_core, m) {
              py::arg("p_stab_demote") = 1.0, py::arg("p_anchor_eta") = 0.0, py::arg("p_exp_cap_rho") = 0.0,
              py::arg("p_bm25_reg_beta") = 0.0, py::arg("p_cov_gamma") = 0.0, py::arg("p_emit_bm25") = false,
              py::arg("lead_upstream_w") = 0.0, py::arg("lead_q_ids") = std::vector<uint32_t>{},
-             py::arg("lead_q_idf") = std::vector<double>{}, py::arg("lead_q_mass") = 0.0)
+             py::arg("lead_q_idf") = std::vector<double>{}, py::arg("lead_q_mass") = 0.0,
+             py::arg("bmp_delta") = 0.0)
         .def("bo1_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double expansion_weight) {

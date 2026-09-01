@@ -1665,7 +1665,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
                       int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
                       double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma,
-                      const LeadUpstream* lead_upstream) {
+                      const LeadUpstream* lead_upstream, double bmp_delta) {
     using Ranking = std::vector<std::pair<std::string, double>>;
     // FINAL_PRF2_ROBUSTNESS_PASS result-side regularizers. P1 (cap) and P3
     // (coverage) both need each pooled doc's PRF2 score split into an
@@ -1686,11 +1686,11 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     // what the shorter call would have produced).
     const int pool_n_p = rescore_pool > 0 ? std::max(p_feedback_docs, rescore_pool) : p_feedback_docs;
     const int pool_n_r = rescore_pool > 0 ? std::max(r_feedback_docs, rescore_pool) : r_feedback_docs;
-    // PHASE 1: `lead_upstream` (w != 0) adds the IDF lead-coverage bonus to
-    // every first-pass BM25 score here, so `initial` -- and thus the BM25
-    // arm, the RM3 posterior, both arms' feedback docs and the rescore
-    // pool -- all see the title-aware ranking. nullptr / w == 0 => inert.
-    auto initial = feedback_set(index, orig_qtf, k1, b, std::max(pool_n_p, pool_n_r), 0.0, lead_upstream);
+    // PHASE 1/3: the first-pass BM25 that feeds feedback selection. `bmp_delta`
+    // (>0) makes it BM25+; `lead_upstream` (w != 0) adds the IDF lead-coverage
+    // bonus. Both perturb `initial` -- and thus the BM25 arm, the RM3
+    // posterior, both arms' feedback docs and the rescore pool. Zero => inert.
+    auto initial = feedback_set(index, orig_qtf, k1, b, std::max(pool_n_p, pool_n_r), bmp_delta, lead_upstream);
 
     std::unordered_map<std::string, double> orig_as_double;
     for (auto& kv : orig_qtf) orig_as_double[kv.first] = static_cast<double>(kv.second);
