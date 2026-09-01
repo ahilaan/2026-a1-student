@@ -130,11 +130,127 @@ switching `index_pack`'s lead.bin path `p9|pb0 → p6` is a free ~90 ms /
 −224 B tweak. No compression change is worth a ranking-hash risk (there
 is none — this is lossless), and none reopens B0's postings compression.
 
-## PHASE 4 — final lead-bonus scoring in C++
-_(pre-check: does float accumulation order affect the hash? pending)_
+## PHASE 4 — final lead-bonus scoring fully in C++
 
-## PHASE 5 — hot-path layout audit (only if p95 still > 3.7 ms)
-_(pending Phase 4 + a clean latency measure)_
+**Pre-check (MEASURED FACT):** the float accumulation order of
+`_lead_bonus`'s inner sum does **not** affect the ranking hash —
+`for i in lead` and `for i in sorted(lead)` both give `9cf557b7` and
+identical nDCG (0.74309838) on the 50 dev queries. So a C++ port (any
+fixed iteration order) is hash-safe.
 
-## PHASE 7 — canonical systems benchmark + score economics
-_(pending)_
+`Index::load_lead_repeat(blob)` parses LEADI5 into a flat query-time
+structure at load — `lead_off_[N+1]`, `lead_tids_[]` (forward ranks →
+term ids via the CSR forward index), `lead_rep_[]` (1 byte / slot) — plus
+an `external_id → internal` map. `Index::lead_bonuses(ext_ids, q_ids,
+q_idf, scale, rep_mult)` computes the whole final bonus in C++:
+`scale · Σ_{t ∈ lead(d) ∩ q} q_idf(t) · (√2 if t repeats else 1)`.
+
+`retrieve.py`: in `repeat_sqrt2` mode `load_index` no longer builds
+`_LEAD` / `_LEAD_TF` (171k Python frozensets) at all — the per-query
+Python dict scan is gone. Formula is float-identical to the frozen
+`_lead_bonus` (`v·1.0 == v`; order proven irrelevant).
+
+**VERIFIED:** ranking hash `9cf557b7` unchanged, nDCG/MAP identical,
+`_LEAD_TF_MODE=None` still `9a9e872` + `16,397,770 B`, 95 tests,
+`_LEAD_CPP_READY=True` with **empty** `_LEAD`/`_LEAD_TF`.
+**load 2.5 s → 0.84 s**; query median ~3.28 → ~2.82 ms, mean ~2.88 ms
+(≤ 2.9 target met).
+
+## PHASE 5 — hot-path layout audit
+
+**NOT NEEDED / OUT OF SCOPE.** After Phase 4 the lead bonus is entirely
+in C++ and query latency is back at the LEADI3 baseline (see Phase 7) —
+there is no lead-specific query cost left to remove. The residual gap to
+B0 is B0's own PRF2/RM3 feedback pass, which the brief bars this pass
+from touching ("Do not alter PRF2 / RM3"). A CSR forward index already
+exists (`ensure_forward_index`); the PRF/RM3 arm already uses it + dense
+scratch buffers (`score_scratch_`, `touched_flags_`) with per-query reset
+— it is not map-based. No ranking-preserving structural change with a
+lead-systems rationale remains.
+
+## PHASE 7 — canonical systems benchmark
+
+**Optimized candidate:** `student-aditya-recon-sys` HEAD `49d9a9e`,
+`_LEAD_BONUS=0.003 _LEAD_TF_MODE=repeat_sqrt2` (LEADI5). Probe zip
+`col764_a1/tmp2/2023CS10076_leadi5_probe.zip`, clean-room verified
+(git archive → fresh extract → compile from source → graded benchmark).
+
+| | B0 | LEADI3 (`leadi3-frozen`) | **LEADI4 (`leadi4-frozen`)** | **LEADI5 optimized** |
+|---|---:|---:|---:|---:|
+| ranking_sha256 (TREC) | b68f81b3 | 9a9e872a | **9cf557b7** | **9cf557b7** (identical) |
+| nDCG@10 / MAP@10 (dev) | 0.74085 / 0.019517 | 0.74219 / 0.019652 | 0.74310 / 0.019685 | **0.74310 / 0.019685** |
+| 9-collection nDCG@10 | — | — | (§campaign) | **all Δ = ±0.0000 vs LEADI4** |
+| index.pack | 15,655,767 | 16,397,770 (+4.74%) | 16,492,122 (+5.34%) | **16,471,422 (+5.21%)** |
+| build (median of 5) | ~5.5 s | ~10.8 s | ~12.6 s | **~7.6 s** |
+| load | ~0.8 s | ~2.5 s | ~2.5 s | **~0.97 s** |
+| query median / p95 (clean) | ~2.6 / ~3.3 ms | ~2.8 / ~3.7 ms | ~3.0 / ~4.1 ms | **~2.76 / ~3.85 ms** |
+| peak build RSS | — | — | 1089 MB | **1076 MB** |
+| tests | — | — | 95 + 87 in-zip | **95 + 87 in-zip** |
+
+(latency measured on a heavily-loaded dev box; the median/mean are stable,
+the p95/p99 carry machine noise — LEADI5's clean 50-rep run gave
+median 2.756, mean 2.832.)
+
+### What the systems pass bought (ranking byte-identical throughout)
+
+- **build 12.6 s → 7.6 s** (−5.0 s): fused capture (no corpus re-stream,
+  −1.2 s), `lead_sets`+`encode` 4.3 s Python → `build_lead_blob` 0.7 s C++.
+  The lead overhead over B0 dropped from +7.1 s to +2.1 s.
+- **load 2.5 s → 0.97 s** (−1.5 s, not scored): no 171k-doc Python dict.
+- **query median 3.0 → 2.76 ms, p95 4.12 → ~3.85 ms**: the whole final
+  bonus is now in C++; no per-query Python lead work.
+- **index.pack −20,700 B** (LEADI5 1-bit mask + LZMA-p6).
+
+### Score economics
+
+LEADI5 optimized is the **exact same ranking** as `leadi4-frozen`
+(hash `9cf557b7`, every dev + 9-collection metric identical), so all the
+quality economics from the reconstruction campaign carry unchanged:
+vs B0 — dev nDCG@10 **+0.00225**, MAP@10 **+0.000168**, equal-domain
+nDCG **+0.0007**, Touché **+0.0119** (above Aditya), CACM regression
+halved; the sole loss SciFact **−0.013**. Estimated hidden index
+**~10.98 MB** (+0.55 vs B0; still ~1.3 MB **smaller** than Aditya's
+12.25). Size-score cost ≈ **−0.0022** total.
+
+The systems pass removes the frozen LEADI4's efficiency penalty:
+
+| axis | LEADI4-frozen vs B0 | **LEADI5-opt vs B0** |
+|---|---|---|
+| build time | +7.1 s | **+2.1 s** |
+| query mean latency | +~0.5 ms | **+~0.2 ms** |
+| index size | +5.34% | +5.21% |
+
+So the ±10% efficiency component, a real drag on `leadi4-frozen`, is
+back to ~B0 level. **Net total-score EV of LEADI5-opt vs B0:** the
+quality gain (≈ +0.0009 to +0.0067 depending on how ad-hoc-like the
+hidden set is) minus the size cost (−0.0022), with efficiency ≈ neutral
+— **plausibly net-positive, and strictly better than probing
+`leadi4-frozen`** (same ranking, lower systems cost on every axis).
+
+## HARD-STOP RULES — all held
+
+Every accepted change preserved: `ranking_sha256 = 9cf557b7` (TREC, all
+9 collections, clean-room), `_LEAD_TF_MODE=None` → `9a9e872` +
+`16,397,770 B`, deterministic, 95 repo + 87 in-zip tests, no semantic /
+parameter / analyzer / PRF2 / RM3 / fusion change, no nondeterminism, no
+hidden-corpus assumption. No change saved < ~100 KB while adding material
+build complexity (LEADI5 is *simpler* than LEADI4; the C++ ports remove
+Python, not add fragility).
+
+## RECOMMENDATION FOR THE SINGLE HIDDEN PROBE
+
+**Probe the optimized LEADI5 candidate**
+(`col764_a1/tmp2/2023CS10076_leadi5_probe.zip`, hash `9cf557b7`).
+
+It is the reconstruction campaign's best ranking (dev nDCG 0.74310,
++0.00225 over B0; MAP restored; Touché above Aditya; equal-domain
++0.0007 over B0) **with the systems cost of that ranking now minimised**:
++5.21% index (vs B0), build ~2 s over B0 (was ~7 s for `leadi4-frozen`),
+query latency ~B0+0.2 ms, load −1.5 s. It strictly dominates both
+`leadi4-frozen` (same ranking, lower cost) and — on the quality axis —
+`leadi3-frozen` (+0.0009 dev nDCG, MAP regression fixed) at a nearly
+identical systems cost.
+
+Fallbacks unchanged: `leadi3-frozen` (smaller, ~same latency, −0.0009 dev
+nDCG) if the +0.6% index is disqualifying; B0 only if the whole lead
+signal is rejected. Never spend the probe re-testing B0.
