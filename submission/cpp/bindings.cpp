@@ -148,6 +148,15 @@ PYBIND11_MODULE(_core, m) {
              "LEADI3/5/4 lead.bin blob (tf_bits 0/1/2), built entirely in C++ from the lead "
              "tokens captured during build (capture_lead_window). Byte-identical to "
              "lead_index.encode(); releases the captured tokens.")
+        .def("load_lead_repeat",
+             [](InvertedIndex& idx, const py::bytes& blob) { idx.load_lead_repeat(std::string(blob)); },
+             py::arg("blob"),
+             "systems Phase 4: parse a LEADI3/4/5 lead.bin into the C++ query-time lead "
+             "structure so the final bonus runs in C++ (lead_bonuses).")
+        .def("lead_scoring_ready", &InvertedIndex::lead_scoring_ready)
+        .def("lead_bonuses", &InvertedIndex::lead_bonuses, py::arg("ext_ids"), py::arg("q_ids"),
+             py::arg("q_idf"), py::arg("scale"), py::arg("rep_mult"),
+             "systems Phase 4: the final IDF lead-coverage bonus per ext_id, entirely in C++.")
         .def("external_id", &InvertedIndex::external_id, py::arg("internal_id"),
              "External (corpus) doc id string for an internal doc id.")
         .def("set_lead_terms", &InvertedIndex::set_lead_terms, py::arg("sets"),

@@ -253,6 +253,7 @@ _LEAD_TF_MODE = "repeat_sqrt2"   # key into _TF_G; None = LEADI3 membership (fro
 
 _LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}; from LEADI4 or a research inject
 _LEAD_TF_G = None         # resolved g callable (set from _LEAD_TF_MODE at load, or injected)
+_LEAD_CPP_READY = False   # systems Phase 4: final bonus runs in C++ (Index.lead_bonuses)
 
 
 # Name of the single persisted artifact build_index() leaves in index_dir.
@@ -307,14 +308,20 @@ def load_index(index_dir: str) -> None:
     C++ loader reads fully into RAM (nothing is mmap'd), so the scratch dir
     is deleted immediately after. Falls back to reading `index_dir`
     directly if it already holds the raw v4 files (older indexes / tests)."""
-    global _INDEX, _LEAD, _LEAD_ROWS, _LEAD_TF, _LEAD_TF_G
+    global _INDEX, _LEAD, _LEAD_ROWS, _LEAD_TF, _LEAD_TF_G, _LEAD_CPP_READY
     _IDF_CACHE.clear()
     _LEAD = {}
     _LEAD_ROWS = []
     _LEAD_TF = {}
     _LEAD_TF_G = _TF_G.get(_LEAD_TF_MODE)
+    _LEAD_CPP_READY = False
     _lead_tf_rows = []
+    _lead_blob = b""
     lead_active = bool(_LEAD_BONUS) or bool(_LEAD_UPSTREAM_W)
+    # The shipped 1-bit path (repeat_sqrt2) scores the final lead bonus
+    # entirely in C++ (systems Phase 4) -- no per-query Python dict scan,
+    # no _LEAD / _LEAD_TF. Other modes (None, research g's) stay in Python.
+    _lead_cpp = lead_active and _LEAD_BONUS and _LEAD_TF_MODE == "repeat_sqrt2"
     pack_path = os.path.join(index_dir, _PACK)
     if os.path.isfile(pack_path):
         staging = tempfile.mkdtemp(prefix="spidx_load_")
@@ -322,25 +329,24 @@ def load_index(index_dir: str) -> None:
             index_pack.unpack(pack_path, staging)
             _INDEX = InvertedIndex.load(staging)
             if lead_active:
-                # normally folded into index.pack (build_index); also accept
-                # a lead.bin sitting next to the pack (test fixtures). The
-                # LEADI3/4 codec decodes forward-term ranks, so it needs the
-                # forward index -- lead_index.load_all() triggers it.
-                _LEAD_ROWS, _lead_tf_rows = lead_index.load_all(
-                    os.path.join(staging, lead_index.NAME), _INDEX._cpp)
-                if not _LEAD_ROWS:
-                    _LEAD_ROWS, _lead_tf_rows = lead_index.load_all(
-                        os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+                _lead_blob = lead_index.read_blob(os.path.join(staging, lead_index.NAME),
+                                                  os.path.join(index_dir, lead_index.NAME))
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     else:
         _INDEX = InvertedIndex.load(index_dir)
         if lead_active:
-            _LEAD_ROWS, _lead_tf_rows = lead_index.load_all(
-                os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+            _lead_blob = lead_index.read_blob(os.path.join(index_dir, lead_index.NAME))
+
+    if _lead_blob:
+        if _lead_cpp:
+            _INDEX._cpp.load_lead_repeat(_lead_blob)  # C++ query-time lead structure
+            _LEAD_CPP_READY = _INDEX._cpp.lead_scoring_ready()
+        if not _lead_cpp or _LEAD_UPSTREAM_W:
+            _LEAD_ROWS, _lead_tf_rows = lead_index.load_all_bytes(_lead_blob, _INDEX._cpp)
     if _LEAD_ROWS:
         ext = _INDEX._cpp.external_id
-        if _LEAD_BONUS:
+        if _LEAD_BONUS and not _lead_cpp:
             _LEAD = {ext(d): s for d, s in enumerate(_LEAD_ROWS)}
             if _LEAD_TF_MODE and any(_lead_tf_rows):
                 _LEAD_TF = {ext(d): t for d, t in enumerate(_lead_tf_rows) if t}
@@ -468,11 +474,14 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     # bonus (inside the C++ first pass) and/or the final bonus below.
     qid_idf, qmass = ({}, 0.0)
     up_ids, up_idf = [], []
-    if (_LEAD_BONUS or _LEAD_UPSTREAM_W) and _LEAD_ROWS:
+    q_ids, q_idf = [], []
+    lead_on = (_LEAD_BONUS and (_LEAD_CPP_READY or _LEAD)) or _LEAD_UPSTREAM_W
+    if lead_on:
         qid_idf, qmass = _lead_query_ctx(query)
+        q_ids = list(qid_idf.keys())
+        q_idf = [qid_idf[i] for i in q_ids]
         if _LEAD_UPSTREAM_W and qmass > 0.0 and qid_idf:
-            up_ids = list(qid_idf.keys())
-            up_idf = [qid_idf[i] for i in up_ids]
+            up_ids, up_idf = q_ids, q_idf
     # One combined pass: the analyze, first-pass BM25 feedback set, the
     # feedback-doc forward scan and the re-score-pool traversal are shared
     # by all three arms. p_emit_bm25=True adds the first-pass BM25 top-`depth`
@@ -498,9 +507,16 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
     if not prf_ranked and not rm3_ranked:
         return bm25_ranked[:k]
     lb = None
-    if _LEAD_BONUS and _LEAD:
+    if _LEAD_BONUS and qmass > 0.0 and q_ids:
         cand = {d for d, _ in prf_ranked} | {d for d, _ in rm3_ranked}
         if bm25_ranked:
             cand |= {d for d, _ in bm25_ranked}
-        lb = _lead_bonus(qid_idf, qmass, cand)
+        if _LEAD_CPP_READY:
+            # systems Phase 4: the whole final bonus in C++
+            cl = list(cand)
+            g_rep = _LEAD_TF_G(2) if _LEAD_TF_G else 1.4142135623730951
+            bonuses = _INDEX._cpp.lead_bonuses(cl, q_ids, q_idf, _LEAD_BONUS / qmass, g_rep)
+            lb = {d: b for d, b in zip(cl, bonuses) if b}
+        elif _LEAD:
+            lb = _lead_bonus(qid_idf, qmass, cand)
     return _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked, lb)

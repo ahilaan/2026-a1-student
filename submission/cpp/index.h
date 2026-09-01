@@ -220,6 +220,24 @@ public:
         return lead_tokens_captured_;
     }
 
+    // LEADI4 SYSTEMS PASS Phase 4: parse a LEADI3/4/5 lead.bin blob into a
+    // flat query-time structure (lead_off_/lead_tids_/lead_rep_) + an
+    // external->internal id map, so the final lead bonus runs entirely in
+    // C++ (lead_bonuses) instead of a per-query Python dict scan. Needs the
+    // forward index (ranks -> term ids).
+    void load_lead_repeat(const std::string& blob);
+    bool lead_scoring_ready() const { return lead_scoring_ready_; }
+
+    // Per ext_id: scale * Σ_{lead term t of the doc that is a query term}
+    //   q_idf(t) * (rep_mult if t repeats in the doc's lead window else 1).
+    // 0.0 for an unknown ext_id or no hit. Byte-for-byte the frozen
+    // retrieve._lead_bonus() (float accumulation order proven not to affect
+    // the top-k -- LEADI4_SYSTEMS_OPTIMIZATION_FINAL.md Phase 4 pre-check).
+    std::vector<double> lead_bonuses(const std::vector<std::string>& ext_ids,
+                                     const std::vector<uint32_t>& q_ids,
+                                     const std::vector<double>& q_idf,
+                                     double scale, double rep_mult) const;
+
     // LEADI4 SYSTEMS PASS Phase 2+3: the whole Python lead_index.lead_sets()
     // + encode() ported to C++ -- dedup (first-occurrence), resolve to
     // term ids (drop OOV), top-`top_k` by IDF (stable_sort, ties keep
@@ -354,6 +372,12 @@ private:
 
     std::vector<std::vector<uint32_t>> lead_terms_;  // recon Phase 1: per-doc sorted lead term ids (upstream)
     std::vector<std::vector<std::string>> lead_tokens_captured_;  // systems Phase 1: first-`window` analysed tokens per doc
+    // systems Phase 4: flat query-time lead structure
+    bool lead_scoring_ready_ = false;
+    std::vector<uint32_t> lead_off_;    // N+1
+    std::vector<uint32_t> lead_tids_;   // resolved lead term ids, per doc slice [lead_off_[d], lead_off_[d+1])
+    std::vector<uint8_t> lead_rep_;     // parallel to lead_tids_: 1 = repeats in the lead window
+    std::unordered_map<std::string, uint32_t> lead_ext2int_;
 
     mutable bool term_ids_ready_ = false;
     mutable std::unordered_map<std::string, uint32_t> term_to_id_;

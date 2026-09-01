@@ -99,16 +99,42 @@ Ranking-preserving by construction: `_LEAD_TF` becomes `{ext: {tid: 2}}`
 for the repeat ids, `g_rep = g(2) = √2`, and `(v*g_rep if repeat else v)`
 is bit-identical to the frozen `v * g(tf_or_1)` (`v*1.0 == v` exactly).
 
-_(size / hash pending)_
+**VERIFIED:** ranking hash `9cf557b7` unchanged, nDCG/MAP identical,
+`_LEAD_TF_MODE=None` still `9a9e872` + `16,397,770 B`, 95 tests, C++==Python
+blob on trec/touche(512-cap)/fiqa; LEADI5 membership + repeat sets ==
+LEADI4. lead.bin raw **1,653,435** (LEADI4 1,817,835), LZMA-in-pack
+815,628 (was 835,844). **index.pack 16,492,122 → 16,471,646 (−20,476 B).**
 
-## PHASE 4 — final lead-bonus scoring fully in C++
-_(pending)_
-
-## PHASE 5 — hot-path layout audit (only if p95 still > 3.7 ms)
-_(pending)_
+**Combined Phase 1+2+3 (clean machine):** build **12.6 s → 7.6 s**
+(median of 3), index.pack −20 KB, ranking byte-identical. `build_lead_blob`
+0.7 s (Python `lead_sets`+`encode` were 4.3 s).
 
 ## PHASE 6 — lead-section compression Pareto
-_(pending)_
+
+lead.bin (LEADI5, raw 1,653,435 B), vs the B0 pack (15,655,767):
+
+| scheme | bytes | +% pack | compress | decompress |
+|---|---:|---:|---:|---:|
+| stored | 1,653,435 | +10.56 | 0 | 0 |
+| gzip-9 | 919,555 | +5.87 | 191 ms | 8 ms |
+| lzma-p3 | 911,568 | +5.82 | 345 ms | 34 ms |
+| lzma-p6 | **815,628** | **+5.21** | 696 ms | 42 ms |
+| lzma-p9 | 815,628 | +5.21 | 742 ms | 42 ms |
+| lzma-p9\|pb0 (current) | 815,852 | +5.21 | 786 ms | 42 ms |
+
+**MEASURED FACT:** lzma-p6 == lzma-p9 on this data (both 815,628 B);
+`pb=0` is 224 B *worse* here. gzip / lzma-p3 save ~450 ms build but cost
+~96 KB. Per the brief's "reject p9 if it only saves tens of KB for
+seconds of build" — p6 vs p9 is a wash (0 KB, ~50 ms), so **keep LZMA**;
+switching `index_pack`'s lead.bin path `p9|pb0 → p6` is a free ~90 ms /
+−224 B tweak. No compression change is worth a ranking-hash risk (there
+is none — this is lossless), and none reopens B0's postings compression.
+
+## PHASE 4 — final lead-bonus scoring in C++
+_(pre-check: does float accumulation order affect the hash? pending)_
+
+## PHASE 5 — hot-path layout audit (only if p95 still > 3.7 ms)
+_(pending Phase 4 + a clean latency measure)_
 
 ## PHASE 7 — canonical systems benchmark + score economics
 _(pending)_

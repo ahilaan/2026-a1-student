@@ -1154,6 +1154,78 @@ std::string InvertedIndex::build_lead_blob(uint32_t window, uint32_t top_k, int 
     return out;
 }
 
+void InvertedIndex::load_lead_repeat(const std::string& blob) {
+    lead_scoring_ready_ = false;
+    lead_off_.clear();
+    lead_tids_.clear();
+    lead_rep_.clear();
+    lead_ext2int_.clear();
+    if (blob.size() < 6) return;
+    const std::string magic = blob.substr(0, 6);
+    int bits = magic == "LEADI4" ? 2 : magic == "LEADI5" ? 1 : magic == "LEADI3" ? 0 : -1;
+    if (bits < 0) return;
+    ensure_forward_index();
+    const uint8_t* buf = reinterpret_cast<const uint8_t*>(blob.data());
+    const size_t size = blob.size();
+    size_t pos = 6;
+    const uint32_t count = read_varint_buf(buf, size, pos);
+    lead_off_.assign(static_cast<size_t>(count) + 1, 0);
+    lead_tids_.reserve(static_cast<size_t>(count) * 4);
+    lead_rep_.reserve(static_cast<size_t>(count) * 4);
+    std::vector<uint32_t> entries;
+    for (uint32_t d = 0; d < count; ++d) {
+        const uint32_t k = read_varint_buf(buf, size, pos);
+        lead_off_[d + 1] = lead_off_[d] + k;
+        if (k == 0) continue;
+        entries.clear();
+        uint32_t prev = 0;
+        for (uint32_t j = 0; j < k; ++j) { prev += read_varint_buf(buf, size, pos); entries.push_back(prev); }
+        const std::pair<uint32_t, uint32_t>* frow = fwd_data_.data() + fwd_offsets_[d];
+        const uint32_t F = static_cast<uint32_t>(fwd_offsets_[d + 1] - fwd_offsets_[d]);
+        const uint8_t* codes = nullptr;
+        size_t nb = 0;
+        if (bits == 2) nb = (k + 3) / 4;
+        else if (bits == 1) nb = (k + 7) / 8;
+        if (nb) { codes = buf + pos; pos += nb; }
+        for (uint32_t j = 0; j < k; ++j) {
+            const uint32_t e = entries[j];
+            lead_tids_.push_back(e < F ? frow[e].first : e - F);
+            uint8_t rep = 0;
+            if (bits == 2) rep = ((codes[j >> 2] >> ((j & 3) * 2)) & 3) >= 1 ? 1 : 0;
+            else if (bits == 1) rep = (codes[j >> 3] >> (j & 7)) & 1;
+            lead_rep_.push_back(rep);
+        }
+    }
+    lead_ext2int_.reserve(N_);
+    for (uint32_t i = 0; i < N_; ++i) lead_ext2int_.emplace(external_ids_[i], i);
+    lead_scoring_ready_ = true;
+}
+
+std::vector<double> InvertedIndex::lead_bonuses(const std::vector<std::string>& ext_ids,
+                                                const std::vector<uint32_t>& q_ids,
+                                                const std::vector<double>& q_idf,
+                                                double scale, double rep_mult) const {
+    std::vector<double> out(ext_ids.size(), 0.0);
+    if (!lead_scoring_ready_ || scale == 0.0 || q_ids.empty()) return out;
+    const size_t nq = q_ids.size();
+    for (size_t x = 0; x < ext_ids.size(); ++x) {
+        auto it = lead_ext2int_.find(ext_ids[x]);
+        if (it == lead_ext2int_.end()) continue;
+        const uint32_t d = it->second;
+        double hit = 0.0;
+        for (uint32_t s = lead_off_[d]; s < lead_off_[d + 1]; ++s) {
+            const uint32_t tid = lead_tids_[s];
+            for (size_t j = 0; j < nq; ++j)
+                if (q_ids[j] == tid) {
+                    hit += lead_rep_[s] ? q_idf[j] * rep_mult : q_idf[j];
+                    break;
+                }
+        }
+        if (hit != 0.0) out[x] = scale * hit;
+    }
+    return out;
+}
+
 uint32_t InvertedIndex::document_frequency(const std::string& term) const {
     auto it = terms_.find(term);
     return it == terms_.end() ? 0u : it->second.df;

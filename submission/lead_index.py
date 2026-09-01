@@ -241,10 +241,22 @@ def load_rows(path: str, cpp) -> List[FrozenSet[int]]:
     return decode_rows(_read(path), cpp)
 
 
+def read_blob(*paths: str) -> bytes:
+    """First readable lead.bin among `paths` (raw or stray-gzip), or b''."""
+    for p in paths:
+        b = _read(p)
+        if b[:6] in (_MAGIC, _MAGIC5, _MAGIC4):
+            return b
+    return b""
+
+
 def load_all(path: str, cpp):
     """(membership_rows, tf_rows) in internal-doc-id order, decoding the
     file once. tf_rows is all-empty for a LEADI3 (membership-only) file."""
-    data = _read(path)
+    return load_all_bytes(_read(path), cpp)
+
+
+def load_all_bytes(data: bytes, cpp):
     rows, has_tf = _decode(data, cpp)
     mem = _membership(rows)
     tf = [{i: t for i, t in r if t >= 2} for r in rows] if has_tf else [{} for _ in rows]

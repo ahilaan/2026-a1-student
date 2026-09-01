@@ -55,11 +55,16 @@ _LZMA_MAX = 4 << 20
 def _compress_one(item: tuple[str, bytes]) -> tuple[int, bytes]:
     name, data = item
     n = len(data)
-    # lead.bin (the forward-rank lead sets) is small, highly structured and
-    # only touched at load -- always worth LZMA's best ratio regardless of
-    # size, unlike the bit-packed postings where gzip is the build-time
-    # sweet spot.
-    if n <= _LZMA_MAX or name == "lead.bin":
+    # lead.bin (LEADI5 forward-rank + repeat-bit records) is small,
+    # structured and only touched at load -- always worth LZMA regardless
+    # of size. Pareto (LEADI4_SYSTEMS_OPTIMIZATION_FINAL.md Phase 6): plain
+    # preset 6 == preset 9 on this data and the `pb=0` filter is slightly
+    # worse, so lead.bin uses preset 6 (~90 ms faster, ~200 B smaller).
+    if name == "lead.bin":
+        c = lzma.compress(data, format=lzma.FORMAT_XZ,
+                          filters=[{"id": lzma.FILTER_LZMA2, "preset": 6}])
+        method = _LZMA
+    elif n <= _LZMA_MAX:
         c = lzma.compress(data, format=lzma.FORMAT_XZ,
                           filters=[{"id": lzma.FILTER_LZMA2, "preset": 9, "pb": 0}])
         method = _LZMA
