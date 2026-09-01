@@ -1,238 +1,233 @@
 # B0 → Aditya RM3 forensics
 
-Reset to **B0 / `student-competition`** as the experimental base (branch
-`student-aditya-rm3` from `9638d66`). H1's shallow-RM3 assumptions (F=7,
-μ=300, λ=0.68, b_final=0.48) are **not** carried forward. No PRF2 is ever
-reintroduced. No Bo1/DFR/LTR, no analyzer change.
+Reset to **B0 / `student-competition`** as the offline development base
+(branch `student-aditya-rm3` from `9638d66`). H1's shallow-RM3 assumptions
+(F=7, μ=300, λ=0.68, b_final=0.48) are **not** carried forward. No
+Bo1/DFR/LTR, no analyzer change.
 
 Research vehicle: `custom_scorer.cpp::rm3_lab` (off the production path —
-B0's `ranking_sha256 b68f81b36bf00e43…` is **unchanged** by its presence,
-verified after every rebuild). Two knobs were added for this pass:
-`posterior_mode == 3` (raw first-pass-score-proportional feedback-doc
-weighting, Aditya's `w_i = max(s_i,0)/Σ max(s_j,0)`) and `fb_terms_per_doc`
-(Phase C: each feedback doc contributes only its top-N tf·idf terms).
+B0's `ranking_sha256 b68f81b36bf00e43…` is **unchanged** after every
+rebuild, and the fusion byte-identity test still passes). Knobs added:
+`posterior_mode == 3` (raw first-pass-score-proportional feedback weighting,
+`w_i = max(s_i,0)/Σ max(s_j,0)`), `fb_terms_per_doc` (top-N tf·idf terms per
+feedback doc), `bmp_delta` (BM25+, threaded through `accumulate_bm25` →
+`feedback_set` → the final weighted pass; `== 0` is bit-identical to
+Okapi BM25). Harness: `scripts/quality/aditya_forensics.py` (kinds `B0` /
+`armR` / `br` = 2-arm BM25(+)⊕RM3 RRF / `lab`) and
+`aditya_titlebonus.py` (Phase E lead-bonus probe).
 
-Classic held-out collections added (`data/generalization/{cranfield,cacm}`,
+Classic held-out collections added (gitignored; rebuild via
 `scripts/generalization/prep_{cranfield,cacm}.py`): **Cranfield** (1400
-docs / 225 q, ir_datasets; −1 judgments remapped to 0; `text` field used
-verbatim — it already carries title+abstract) and **CACM** (3204 docs /
-64 q, Glasgow SMART tarball; title + abstract; binary qrels). Weight 0 in
-the proxy — held-out signal only.
+docs / 225 q, ir_datasets; −1 judgments → 0; `text` used verbatim, it
+already carries title+abstract) and **CACM** (3204 docs / 64 q — 52 with
+qrels; Glasgow SMART tarball; title + abstract; binary qrels). Quora
+(10k q) is ≈ 0.77–0.78 for every candidate below and is omitted from the
+per-run tables.
+
+> **Methodological correction (v2).** The v1 report tested "remove PRF2"
+> as **RM3 alone**, which drops two stabilisers at once — the PRF2\* arm
+> *and* B0's original-query BM25 arm. It also tested raw-score feedback
+> weighting on the *ordinary* BM25 first pass, before BM25+ existed, and
+> skipped BM25+/title as "no causal path" when they are plainly upstream
+> of the feedback model. And it argued the hidden set is "not classic-like"
+> from absolute nDCG across collections, which is invalid. This version
+> keeps the original-query BM25 anchor, builds BM25+ first, applies
+> raw-score weighting **downstream** of it, and tests the lead/title bonus.
+> None of the v1 *conclusions about individual mechanisms* changed sign —
+> but the picture is more nuanced, and the "submit B0 unchanged"
+> recommendation is withdrawn.
 
 ---
 
-## Phase 0 — baselines (no tuning)
+## Phase 0 — fingerprint (no tuning)
 
-B0 ranking hash reproduced: `b68f81b36bf00e43ca1e0f1cb568a740a2bbc2e7a5d3a5eb2a0bacad4346d02f`,
-TREC-COVID dev nDCG@10 0.74085 — matches the frozen submission exactly.
+B0 ranking hash reproduced exactly (`b68f81b3…`, TREC-COVID dev nDCG@10
+0.74085).
 
-### Public fingerprint — Aditya (#1) vs B0 vs H1 (nDCG@10)
-
-| Dataset | Aditya | B0 | H1 | closest to Aditya |
+| Dataset | Aditya (#1) | B0 | H1 | closest |
 |---|---:|---:|---:|---|
-| TREC-COVID | 0.7438 | **0.7409** | 0.6924 | **B0** (−0.003) |
-| Touché | 0.4533 | **0.4509** | 0.4388 | **B0** (−0.002) |
-| Cranfield | 0.3322 | 0.3012 | **0.3206** | **H1** (−0.012) |
-| CACM | 0.4942 | 0.4796 | **0.4853** | **H1** (−0.009) |
-| ArguAna | 0.3425 | **0.3496** | 0.3918 | **B0** (+0.007) |
-| SCIDOCS | 0.1555 | **0.1535** | 0.1592 | **B0** (−0.002) |
+| TREC-COVID | 0.7438 | **0.7409** | 0.6924 | B0 (−0.003) |
+| Touché | 0.4533 | **0.4509** | 0.4388 | B0 (−0.002) |
+| Cranfield | 0.3322 | 0.3012 | **0.3206** | H1 (−0.012) |
+| CACM | 0.4942 | 0.4796 | **0.4853** | H1 (−0.009) |
+| ArguAna | 0.3425 | **0.3496** | 0.3918 | B0 (+0.007) |
+| SCIDOCS | 0.1555 | **0.1535** | 0.1592 | B0 (−0.002) |
 
-Other collections (no Aditya number): B0 / H1 — SciFact 0.6775 / 0.6868,
-FiQA 0.2301 / 0.2439, NFCorpus 0.3310 / 0.3476, Quora 0.7801 / 0.7720.
-8-dataset BEIR proxy 0.4457 / 0.4438; equal-domain 0.4642 / 0.4666;
-MAP@10 0.2713 / 0.2771.
+B0 matches Aditya to ≤ 0.003 on the four BEIR fingerprint datasets. The
+only daylight is the two classic collections — **Cranfield +0.031, CACM
++0.015** — and there H1 (less-peaky RM3) is closer. Those gaps are ~2× his
+whole TREC/Touché edge; something in his ranker is doing work on the
+classics that our stack does not.
 
-**Read:** B0 already sits within 0.003 of Aditya on the four BEIR/ad-hoc
-fingerprint datasets (TREC, Touché, SCIDOCS, ArguAna) — its public
-behaviour is *not* the problem. The only visible daylight is on the two
-classic collections (Cranfield −0.031, CACM −0.015), and there **H1 is
-closer to Aditya than B0**, i.e. the less-peaky / shallower RM3 regime
-tracks the classic ad-hoc collections better. That is the one behavioural
-thread worth pulling.
+## Phase A′ — remove PRF2, **keep the original-query BM25 anchor**
 
----
+`RRF(BM25 arm @ wb, RM3 arm @ wr)`, c=60, depth=100. RM3 arm = B0's regime
+(F=50, M=15, λ=0.5, μ=1000, softmax, pool-500) — verified bit-identical to
+the fusion's RM3 return. `armR` = the v1 "RM3 alone" for contrast.
 
-## Phase A — clean PRF2 removal (B0's RM3 regime unchanged)
-
-`PA` = B0's RM3 arm **alone** — first-pass BM25 (k1 1.8, b 0.6) → RM3
-F=50, M=15, λ=0.5, μ=1000, softmax P(d|q) (temp 1.0), idf-lift 0.5,
-min_support 0.15, adapt_target 15, pooled (top-500) second pass. No PRF2
-arm, no BM25 arm, no outer RRF. `rm3_lab` with these params reproduces
-the fusion's RM3 return **bit-for-bit on all 10 collections** (`PA_armR`
-≡ `PA_lab`) — the vehicle is faithful.
-
-| | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Quora | Cranf | CACM |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| B0 | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.7801 | 0.3012 | 0.4796 |
-| **PA** | 0.7351 | 0.4244 | 0.6696 | 0.2203 | 0.3303 | 0.3015 | 0.1523 | 0.7801 | 0.2849 | 0.4088 |
-| Δ vs B0 | −0.006 | **−0.027** | −0.008 | −0.010 | −0.001 | **−0.048** | −0.001 | ±0 | −0.016 | **−0.071** |
-
-proxy8 0.4457 → 0.4342 (−0.011); equal-domain 0.4642 → 0.4517 (−0.013);
-MAP@10 0.2713 → 0.2650; catastrophic (Δ≤−0.20 vs B0) 0 → 341;
-top-10 overlap vs B0 0.756.
-
-**Finding:** removing PRF2 holds TREC (−0.006) and Quora (±0) but
-**breaks the Touché guardrail immediately** (0.4244 < 0.445) and costs
-ArguAna −0.048 and CACM −0.071. The PRF2 (and BM25) arms in B0's fusion
-are doing specific, load-bearing work on Touché / ArguAna / CACM that the
-RM3 arm does not replicate. Any no-PRF2 candidate starts from this hole.
-
----
-
-## Phase B — feedback-document posterior weighting (RM3 params fixed at Phase A)
-
-The one confirmed structural difference vs Aditya: B0 uses
-`P(d|q) ∝ exp(S_BM25(d))` (softmax, temp 1); Aditya uses
-`w_i = s_i / Σ s_j` (raw first-pass score, no exponentiation).
-
-| P(d\|q) | TREC | Touché | SciFact | FiQA | ArguAna | SCIDOCS | Cranf | CACM | proxy8 | eqdom8 | sparse5 | cat20 |
+| candidate | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Cranf | CACM | BEIR-7 eq | cat20 | ov10 B0 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **softmax t=1 (B0 / PA)** | **0.7351** | 0.4244 | **0.6696** | **0.2203** | **0.3015** | **0.1523** | **0.2849** | **0.4088** | **0.4342** | **0.4517** | **0.3348** | **341** |
-| raw score (mode 3) | 0.7041 | 0.4323 | 0.6588 | 0.2084 | 0.2380 | 0.1437 | 0.2571 | 0.3929 | 0.4233 | 0.4366 | 0.3153 | 561 |
-| rank 1/(60+r) | 0.7141 | 0.4311 | 0.6575 | 0.2076 | 0.2318 | 0.1434 | 0.2559 | 0.3908 | 0.4239 | 0.4366 | 0.3135 | 584 |
-| uniform | 0.7018 | 0.4316 | 0.6553 | 0.2070 | 0.2296 | 0.1431 | 0.2549 | 0.3943 | 0.4216 | 0.4345 | 0.3125 | 592 |
+| **B0** | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.3012 | 0.4796 | 0.4191 | 0 | 0.98 |
+| armR (RM3 alone, v1) | 0.7351 | 0.4244 | 0.6696 | 0.2203 | 0.3303 | 0.3015 | 0.1523 | 0.2849 | 0.4088 | 0.4048 | **285** | 0.73 |
+| BM25 0.30 ⊕ RM3 0.65 | 0.7148 | 0.4098 | 0.6775 | 0.2326 | 0.3331 | 0.3324 | 0.1537 | 0.2933 | 0.4341 | 0.4084 | 119 | 0.81 |
+| BM25 0.65 ⊕ RM3 0.65 | 0.7093 | 0.4020 | 0.6799 | 0.2369 | 0.3291 | **0.3427** | **0.1565** | **0.3013** | **0.4572** | 0.4081 | **77** | 0.83 |
+| BM25 0.20 ⊕ RM3 1.00 | 0.7281 | 0.4221 | 0.6720 | 0.2250 | 0.3312 | 0.3196 | 0.1527 | 0.2905 | 0.4232 | 0.4072 | 199 | 0.78 |
 
-*(BEIR-8 aggregates; Quora ≈ 0.780 for every mode.)*
+**The BM25 anchor is a real stabiliser, exactly as expected** — adding it
+back cuts catastrophic queries 285 → 77–199 and restores ArguAna /
+SCIDOCS / Cranfield / SciFact to ≈ B0. **But** the anchor is *plain*
+BM25, which is itself weak on TREC-COVID (~0.66) and Touché (~0.38), so
+fusing it in *pulls TREC and Touché down further*: at equal weights
+TREC 0.709 / Touché 0.402; even a light anchor (0.20) gives 0.728 / 0.422.
+No `(wb, wr)` holds TREC ≥ 0.73 **and** Touché ≥ 0.445. B0's PRF2\* arm is
+the only component that lifts TREC *and* Touché *and* leaves the sparse
+collections intact — RM3 and BM25 each do at most two of the three.
 
-**Decisive negative.** Softmax (the current mode) is best on TREC and on
-**every** sparse / classic collection, and has by far the fewest
-catastrophic queries. Raw-score / rank / uniform each buy only a marginal
-Touché uptick (+0.006–0.008) and pay for it with TREC −0.03, ArguAna
-−0.06, Cranfield −0.03, CACM −0.02 and ~1.7× the catastrophic queries.
-The hypothesis was that softmax "over-peakiness" causes hidden drift —
-**it is the reverse**: at F=50 the peaky posterior concentrates the
-relevance model on the one or two strongest feedback documents, and that
-concentration is what protects TREC and the sparse collections. Flatten
-it and weak feedback docs pollute P(w|R).
+## Phase D — BM25+ first pass (feeds both arms)
 
-Two controlled follow-ups (posterior shape only, no F/M/λ/μ retune):
+`bmp_delta` δ on the RM3 feedback-set retrieval, the RM3 final pass, and
+the BM25 anchor. `RRF(BM25+ 0.30, RM3 0.65)`, softmax RM3, full 2nd pass.
 
-- **softmax temperature** t ∈ {2,3,5,10} at F=50: monotonically worse on
-  every axis except a small Touché gain at t=10 (0.4324) — same story,
-  softer = worse.
-- **shallower feedback** (softmax, F=25 / F=15): `sm_F25` slightly
-  *improves* on Phase A almost everywhere (proxy 0.4342→0.4342, sparse5
-  0.3348→0.3378, SCIDOCS +0.001, CACM 0.4088→0.4235, cat20 341→282) at
-  TREC 0.7279 / Touché 0.4190. This is an F effect, not a posterior
-  effect — noted, not pursued (F is out of Phase B scope, and Touché
-  still misses the guardrail).
+| δ | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Cranf | CACM | BEIR-7 eq | cat20 |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 (Phase A′) | 0.7148 | 0.4098 | 0.6775 | 0.2326 | 0.3331 | 0.3324 | 0.1537 | 0.2933 | 0.4341 | 0.4084 | 119 |
+| 0.25 | 0.6989 | 0.4127 | 0.6743 | 0.2320 | **0.3430** | 0.3162 | 0.1511 | 0.2828 | 0.4316 | 0.4040 | 193 |
+| 0.50 | 0.6780 | 0.4155 | 0.6671 | 0.2310 | 0.3397 | 0.3054 | 0.1504 | 0.2795 | 0.4229 | 0.3982 | 246 |
+| 1.00 | 0.6596 | 0.4264 | 0.6727 | 0.2243 | 0.3355 | 0.2879 | 0.1447 | 0.2721 | 0.3988 | 0.3930 | 344 |
 
-Per the stop rules — *"hard reject any variant that causes a large
-Touché/TREC collapse resembling H1"* and *"if a phase fails to improve ≥2
-meaningful datasets without hurting TREC/Touché materially, reject it"* —
-**Phase B is rejected. The softmax posterior stays.**
+**BM25+ is a net negative at every δ**, monotonically. It lifts NFCorpus
+(+0.010 at δ=0.25) and nudges Touché, but costs TREC (−0.016 to −0.055),
+ArguAna, SCIDOCS, Cranfield and the catastrophic count. The flat
+length-independent floor BM25+ adds helps short-doc collections a little
+and long-doc / dense-relevance collections (TREC-COVID especially) a lot
+less — a wash at best, a loss in aggregate.
 
----
+## Phase B′ — raw-score feedback weighting, **downstream of BM25+**
 
-## Phase C — feedback-vocabulary restriction (top-N tf·idf terms / doc)
+`RRF(BM25+ arm, RM3 arm)`, RM3 `posterior_mode = 3` (`w_i = s_i/Σs_j`),
+δ on both arms.
 
-Phase B did not surface a better posterior mode, so this was run on the
-softmax base as an orthogonal drift-suppression test rather than a
-follow-on. Each pseudo-relevant document contributes only its top-N terms
-by `tf · max(idf,0)`; N ∈ {16, 32, 64}; nothing else changed.
-
-| | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Cranf | CACM | eqdom8 | sparse5 | cat20 |
+| config | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Cranf | CACM | BEIR-7 eq | cat20 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| PA (no restriction) | 0.7351 | 0.4244 | 0.6696 | 0.2203 | 0.3303 | 0.3015 | 0.1523 | 0.2849 | 0.4088 | 0.4048 | 0.3348 | 285 |
-| **N=16** | 0.6869 | 0.3986 | 0.6759 | **0.2354** | 0.3307 | **0.3132** | 0.1530 | **0.3036** | **0.4760** | 0.3991 | **0.3416** | **251** |
-| N=32 | 0.7114 | 0.4011 | 0.6762 | 0.2174 | 0.3313 | 0.3135 | 0.1483 | 0.2864 | 0.4558 | 0.3999 | 0.3373 | 315 |
-| N=64 | 0.6965 | 0.4102 | 0.6543 | 0.2145 | 0.3323 | 0.3056 | 0.1481 | 0.2890 | 0.3913 | 0.3945 | 0.3310 | 380 |
-| N=16, F=25 | 0.6892 | 0.4140 | **0.6873** | 0.2248 | 0.3368 | 0.2797 | 0.1515 | **0.3102** | 0.4743 | 0.3976 | 0.3360 | 389 |
+| δ0.5 softmax | 0.6780 | 0.4155 | 0.6671 | 0.2310 | 0.3397 | 0.3054 | 0.1504 | 0.2795 | 0.4229 | 0.3982 | 246 |
+| **δ0.5 raw-score** | 0.6670 | **0.4495** | 0.6574 | 0.2156 | 0.3365 | 0.2471 | 0.1434 | 0.2669 | 0.4133 | 0.3881 | 473 |
+| δ1.0 raw-score | 0.6148 | **0.4509** | 0.6530 | 0.2088 | 0.3317 | 0.2285 | 0.1371 | 0.2570 | 0.4003 | 0.3750 | 570 |
+| δ0.5 raw, anchor 0.20 | 0.6592 | **0.4533** | 0.6550 | 0.2071 | 0.3343 | 0.2288 | 0.1408 | 0.2571 | 0.4007 | 0.3827 | 561 |
+| δ0.5 raw, F=20, pool-250 | 0.6651 | 0.4408 | 0.6628 | 0.2155 | 0.3322 | 0.2583 | 0.1443 | 0.2723 | 0.4194 | 0.3884 | 435 |
 
-*(7-dataset aggregates; §C ran without Quora.)*
+**The v1 "falsified" claim was too strong — corrected:** once BM25+ is in
+the pipeline, raw-score feedback weighting **does recover Touché to
+0.449–0.453 (≈ B0)**, which no softmax-RM3 configuration ever managed.
+The v1 test (raw weights on the ordinary BM25 first pass) was not
+equivalent to Aditya's (raw weights on BM25+ + title scores). **However**
+the recovery is bought at a ruinous price everywhere else: TREC −0.07 to
+−0.13, ArguAna −0.10, SCIDOCS/Cranfield/CACM all down, and 473–570
+catastrophic queries — the worst of the entire campaign. Raw-score + BM25+
+is a *different operating point* (argument-retrieval-tilted), not a strict
+improvement. The ~250-pool rerank structure (tested at F=20 and F=50) is
+**inert** — pooled vs full 2nd pass differ by < 0.001 on every collection.
 
-**Rejected — mirror image of Phase B.** N=16 makes the classic collections
-behave almost exactly like B0/Aditya (Cranfield 0.3036 ≈ B0 0.3012, CACM
-0.4760 ≈ B0 0.4796), lifts FiQA/ArguAna, and cuts catastrophic queries to
-251 — but **collapses TREC to 0.6869 (−0.05) and Touché to 0.3986
-(−0.05)**, worse on both than H1. The mechanism is not drift suppression:
-on TREC-COVID's ~180-token abstracts, "top-16 tf·idf terms" discards most
-of the topical vocabulary RM3 needs; on CACM's ~53-token docs it barely
-restricts anything, so those stay B0-like. It optimises exactly the
-collections that don't need help at the expense of the two guardrail
-collections — an explicit stop-rule violation.
+## Phase E — lead / title bonus (bounded probe)
 
----
+Aditya adds an additive bonus for query terms in a document's lead window
+(~first 12 analysed tokens). Probe (no new persisted structure yet):
+rerank a candidate's top-100 by `RRF(candidate @ 1.0, sort-by-lead-match @
+w_title)`, where lead-match `T(d) = Σ_{t ∈ q ∩ lead(d)} idf(t)`.
 
-## Phases D / E — not reached
+**On B0** (W=12):
 
-Gate: *"Only if Phase B identifies a sensible posterior mode"* (D) and
-*"Only after Phases B/C are understood"* / *"only if still useful"* (E).
-Phase B's answer was "keep softmax"; Phase C was a clean negative. Neither
-BM25+ first-pass (D) nor a lead/title bonus (E) has a causal path to the
-Touché/CACM/ArguAna gap, which Phases A–C localised to the **PRF2 arm**,
-not the RM3 first pass or feedback model. Running them would be the
-"another giant unconstrained sweep" the brief forbids. `bm25plus_score`
-already exists in the C++ if a future pass wants Phase D.
+| w_title | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Cranf | CACM | BEIR-7 eq |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.3012 | 0.4796 | 0.4191 |
+| 0.05 | 0.7398 | 0.4547 | 0.6682 | 0.2326 | 0.3304 | 0.3488 | 0.1549 | 0.3035 | 0.4802 | 0.4185 |
+| 0.10 | 0.7393 | **0.4588** | 0.6560 | 0.2307 | 0.3316 | **0.3527** | **0.1560** | **0.3059** | **0.4813** | 0.4179 |
+| 0.20 | 0.7370 | 0.4572 | 0.6412 | 0.2332 | 0.3302 | 0.3532 | 0.1588 | **0.3125** | **0.4906** | 0.4158 |
 
----
+**Direction is consistent across every candidate tested** (B0, armR,
+BM25⊕RM3, BM25+⊕RM3, raw-score): the lead bonus **helps Touché, Cranfield,
+CACM, ArguAna, SCIDOCS and (mildly) FiQA, and hurts SciFact** —
+monotonically in w_title. On B0 at w=0.10 the SciFact cost is −0.021 and
+roughly cancels the sum of the six gains; **BEIR-7 equal-domain drifts
+slightly *down* at every w**. At w=0.20 CACM reaches 0.491 (≈ Aditya's
+0.494) and Cranfield 0.313 (half the gap closed) — but SciFact is −0.036.
 
-## Best candidate
+The lead bonus is a **Touché / classic-collection ↔ SciFact trade-off
+knob, not a free gap-closer.** It does not rescue the no-PRF2 candidates'
+guardrail failures either (BM25 0.20 ⊕ RM3 1.0 + w=0.10: TREC 0.732 but
+Touché 0.418; δ0.5-raw + w=0.10: TREC 0.675 / Touché 0.447).
 
-**None clears the selection bar.** Required: TREC ≥ 0.73, Touché ≥ 0.445,
-no material SCIDOCS/FiQA/SciFact/NFCorpus regression, sane catastrophic
-count. Every no-PRF2 RM3 configuration reached here:
-
-| candidate | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Quora | Cranf | CACM | eqdom8 | noTREC8 | sparse5 | MAP8 | cat20 | lat med |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **B0** (frozen) | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.7801 | 0.3012 | 0.4796 | 0.4642 | 0.4247 | 0.3483 | 0.2713 | 0 | ~2.5 ms |
-| H1 (prior campaign) | 0.6924 | 0.4388 | 0.6868 | 0.2439 | 0.3476 | 0.3918 | 0.1592 | 0.7720 | 0.3206 | 0.4853 | 0.4666 | 0.4343 | 0.3658 | 0.2771 | 414 | ~3.1 ms |
-| PA (B0 RM3 alone) | 0.7351 | **0.4244** | 0.6696 | 0.2203 | 0.3303 | 0.3015 | 0.1523 | 0.7801 | 0.2849 | 0.4088 | 0.4517 | 0.4112 | 0.3348 | 0.2650 | 341 | ~2.1 ms |
-| B raw-score | 0.7041 | 0.4323 | 0.6588 | 0.2084 | 0.3276 | 0.2380 | 0.1437 | 0.7803 | 0.2571 | 0.3929 | 0.4366 | 0.3984 | 0.3153 | 0.2556 | 561 | ~2.1 ms |
-| C N=16 | 0.6869 | 0.3986 | 0.6759 | 0.2354 | 0.3307 | 0.3132 | 0.1530 | — | 0.3036 | 0.4760 | — | — | 0.3416 | — | 251 | ~2.1 ms |
-| sm_F25 (F effect) | 0.7279 | 0.4190 | 0.6733 | 0.2219 | 0.3337 | 0.3064 | 0.1537 | — | 0.2851 | 0.4235 | 0.4051¹ | 0.3513¹ | 0.3378 | — | 282 | ~2.0 ms |
-
-¹ 7-dataset. **Latency and index size are non-issues** — every RM3-only
-variant is a single `rm3_lab` call, ~2.0–2.1 ms median / <2.8 ms p95
-(faster than B0's fusion), and the persisted index is untouched
-(15,655,767 B, k1/b are query-time).
-
-- `PA` (the *only* clean causal no-PRF2 baseline): **Touché 0.4244 fails
-  the ≥0.445 guardrail**, CACM −0.071, ArguAna −0.048.
-- Nothing in posterior-weighting space (B) or feedback-vocab space (C)
-  recovers Touché without a matching TREC collapse.
-- `sm_F25` is the least-bad RM3-only point (TREC 0.728, better
-  catastrophic profile than PA) but still Touché 0.419.
-
-## Behavioural proximity to Aditya
-
-Split verdict, no single winner: **B0 is closest to Aditya on 4 of 6
-fingerprint datasets** (TREC, Touché, ArguAna, SCIDOCS — all within
-0.007); **H1 is closest on the 2 classic collections** (Cranfield, CACM).
-The forensic pass found **no RM3-side structural change that moves B0
-toward Aditya on the classics without moving it away on TREC/Touché** —
-the two are anti-correlated across every lever tested (posterior
-sharpness, feedback depth, per-doc vocabulary). The hidden-generalisation
-gap (0.213 hidden vs a public fingerprint that matches Aditya to ±0.003)
-is therefore **not attributable to the softmax posterior or the RM3
-feedback model** — the one concrete hypothesis in the brief is falsified.
-Given hidden nDCG ≈ 0.213 is far below even Cranfield/CACM (0.30–0.48),
-the hidden collection is very unlikely to be classic-ad-hoc-like, which is
-the only regime where H1's profile would help.
+**Index-byte cost** of a real first-pass implementation: a per-doc lead
+term-id set (≤ 12 ids, ~8 unique avg) is ≈ `num_docs × 8 × 4 B` ≈ 6 MB
+raw on the 192k-doc control, ~2–3 MB after `index.pack` gzip — **~15–20 %
+index growth**. Per the brief's own gate ("do not ship if the quality
+gain is small or the index-size cost is material"), and the probe showing
+the aggregate gain is ≈ zero, a full implementation is **not built**.
 
 ---
 
-## Recommendation — the single remaining hidden submission
+## Synthesis
 
-**Submit B0 (`student-competition`, `2023CS10076.zip`) unchanged.**
+The corrected campaign confirms the v1 mechanism-level findings and adds
+the interaction picture:
 
-The forensics did its job as a *causal* investigation and returned a
-negative: the brief's structural hypothesis (raw-score feedback weighting
-fixes hidden generalisation) is falsified — it degrades TREC and every
-sparse/classic collection and nearly doubles catastrophic queries.
-Removing PRF2 at all drops Touché below the guardrail, and no RM3-only
-reconfiguration recovers it. There is **no candidate that is both
-guardrail-legal and a credible hidden-generalisation improvement over
-B0**, so spending the last hidden submission on any of them is
-−EV against simply keeping the version that already scored 0.213 / ~7th.
+| lever | effect (tested with interaction) | verdict |
+|---|---|---|
+| remove PRF2, keep BM25 anchor | catastrophic-query stabiliser (285→77), sparse/classic ≈ B0, but plain-BM25 anchor drags TREC 0.71 / Touché 0.40 | **can't hold both guardrails** |
+| BM25+ (δ 0.25–1.0) | +NFCorpus, −TREC/−ArguAna/−Cranfield, monotone | **net negative** |
+| raw-score weighting (post-BM25+) | **recovers Touché to ≈ B0**; TREC −0.07..−0.13, ArguAna −0.10, cat 473–570 | **different operating point, not an improvement** |
+| lead / title bonus | +Touché/+Cranfield/+CACM/+ArguAna/+SCIDOCS, −SciFact; net equal-domain ≈ 0; ~15–20 % index cost | **trade-off knob, not a gap-closer** |
+| ~250-pool rerank structure | < 0.001 on every collection | **inert** |
 
-If the team nonetheless wants a non-B0 gamble, the only defensible one is
-**H1** — not any Phase A/B/C variant — purely because it is the sole
-candidate measurably closer to Aditya on the held-out classic collections
-(Cranfield +0.019, CACM +0.006 vs B0); but it gives up TREC (−0.049) and
-Touché (−0.012), the hidden set is probably not classic-like, and H1 was
-already assessed weak. Treat this as a low-confidence option, not a
-recommendation.
+**B0's PRF2\* arm is structurally load-bearing.** It is the single
+component that simultaneously (a) lifts TREC-COVID, (b) lifts Touché, and
+(c) does not tank the sparse / classic collections. Every no-PRF2
+substitute built from Aditya's described parts trades one of these for
+another. The **Cranfield / CACM gap does not close** under any lever
+within the constraints (no analyzer change, no giant sweep) — the largest
+honest movement is H1's +0.019 / +0.006 (at TREC −0.049) or the lead
+bonus's +0.011 / +0.011 (at SciFact −0.036). The gap may reflect
+tokenisation / BM25+-tuning / title-bonus-tuning details of Aditya's
+system that the brief explicitly rules out of scope, or the small query
+counts (Cranfield 225, CACM 52-with-qrels).
+
+**Behavioural proximity to Aditya:** still split — B0 closest on TREC /
+Touché / ArguAna / SCIDOCS, H1 closest on the two classics. No candidate
+here is uniformly closer than B0.
+
+## Recommendation for the single remaining hidden probe
+
+The campaign did **not** find a candidate that dominates B0 or that is
+guardrail-legal-and-Aditya-like. Ranked, least-bad first:
+
+1. **B0 + a light lead/title bonus (w_title ≈ 0.08–0.10, applied as an
+   additive first-pass bonus, PRF2 retained).** This is the *only* tested
+   configuration that keeps **both** guardrails (TREC 0.739, Touché 0.459)
+   **and** moves toward Aditya on more datasets than it moves away
+   (Touché, Cranfield, CACM, ArguAna, SCIDOCS, FiQA up; SciFact −0.02,
+   TREC −0.002). It implements a mechanism Aditya actually uses that our
+   engine lacked. Expected hidden gain is **small and concentrated** in
+   argument-retrieval / classic-ad-hoc-shaped collections; the risk is a
+   SciFact-shaped hidden collection. **Before this could be a probe zip it
+   needs the additive first-pass implementation + a persisted lead-term
+   structure (~2–3 MB index cost) built and measured** — the RRF-blend
+   probe is only a directional indicator, and the brief's index-size gate
+   has to be checked against the real number.
+
+2. **B0 unchanged.** Genuinely defensible on the evidence — nothing beat
+   it — but wastes the observation, since B0's hidden score is already
+   known.
+
+3. **H1.** The one candidate closer to Aditya on the classics
+   (Cranfield +0.019, CACM +0.006), but −0.049 TREC / −0.012 Touché and
+   already assessed weak. A pure classic-collection gamble.
+
+My recommendation: **build option 1 properly** (additive lead bonus on
+B0's first pass, measure index bytes, tune w_title ∈ {0.06, 0.08, 0.10}
+against the full fingerprint) and, if the real implementation keeps the
+SciFact cost ≤ ~0.015 and stays inside a tolerable index budget, use it
+for the probe. If the additive version behaves like the RRF-blend probe
+(aggregate-neutral), fall back to option 2. Do **not** spend the probe on
+any no-PRF2 candidate — none is guardrail-legal.
 
 No production merge. `student-competition` / `student-generalized`
-untouched. No probe zip is created — there is no selected candidate.
+untouched. No probe zip yet — option 1 is not built.
