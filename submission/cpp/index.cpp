@@ -1063,34 +1063,44 @@ std::vector<std::vector<std::string>> InvertedIndex::capture_lead_tokens(
     return out;
 }
 
-std::string InvertedIndex::build_lead_blob(uint32_t window, uint32_t top_k, bool with_tf) {
+std::string InvertedIndex::build_lead_blob(uint32_t window, uint32_t top_k, int tf_bits) {
     // Port of submission/lead_index.py lead_sets() + encode(), byte-for-byte.
     // Consumes captured_lead_tokens() (from build with capture_lead_window).
+    //   tf_bits 0 -> LEADI3 (membership)
+    //   tf_bits 1 -> LEADI5 (1 bit / lead term = "repeats in the window")
+    //   tf_bits 2 -> LEADI4 (2 bits / lead term = min(tf,3))
     if (lead_tokens_captured_.size() != N_)
         throw std::runtime_error("InvertedIndex::build_lead_blob: no lead tokens captured "
                                  "(pass capture_lead_window to build()/build_from_path())");
     ensure_term_ids();
     ensure_forward_index();
     std::string out;
-    out.append(with_tf ? "LEADI4" : "LEADI3");
+    out.append(tf_bits == 2 ? "LEADI4" : tf_bits == 1 ? "LEADI5" : "LEADI3");
     append_varint(out, N_);
 
-    std::vector<uint32_t> ids;                       // resolved, first-occurrence order, in-vocab
-    std::vector<std::pair<uint32_t, uint8_t>> pairs;  // (forward-rank-or-escape, 2-bit code)
+    std::vector<int64_t> wid;                        // wfull[:wn] resolved to term id (-1 = OOV)
+    std::vector<uint32_t> ids;                       // deduped, first-occurrence order, in-vocab
+    std::vector<uint8_t> tfc;                        // per-id occurrence count in the window
+    std::vector<std::pair<uint32_t, uint8_t>> pairs;  // (forward-rank-or-escape, tf-1)
     for (uint32_t d = 0; d < N_; ++d) {
         const std::vector<std::string>& wfull = lead_tokens_captured_[d];
         const size_t wn = std::min<size_t>(wfull.size(), window);  // == toks[:window]
+        // resolve each window token to a term id once (string hash x wn)
+        wid.assign(wn, -1);
+        for (size_t j = 0; j < wn; ++j) {
+            auto it = term_to_id_.find(wfull[j]);
+            if (it != term_to_id_.end()) wid[j] = static_cast<int64_t>(it->second);
+        }
+        // dedup on the surface (== first-occurrence of the string), keep
+        // in-vocab -- list(dict.fromkeys(w)) then [i for i in map(tid,seen) if i>=0].
+        // Two positions share an id iff they are the same string, so
+        // first-new-id order == first-occurrence-of-string order.
         ids.clear();
-        // dedup on the surface string (first occurrence), then resolve to
-        // a term id, dropping OOV -- exactly list(dict.fromkeys(w)) then
-        // [i for i in map(term_id_for, seen) if i >= 0].
-        for (size_t a = 0; a < wn; ++a) {
-            bool dup = false;
-            for (size_t b = 0; b < a; ++b)
-                if (wfull[b] == wfull[a]) { dup = true; break; }
-            if (dup) continue;
-            auto it = term_to_id_.find(wfull[a]);
-            if (it != term_to_id_.end()) ids.push_back(it->second);
+        for (size_t j = 0; j < wn; ++j) {
+            if (wid[j] < 0) continue;
+            bool seen = false;
+            for (uint32_t e : ids) if (e == wid[j]) { seen = true; break; }
+            if (!seen) ids.push_back(static_cast<uint32_t>(wid[j]));
         }
         // top-k by IDF: stable (ties keep first-occurrence order), descending.
         if (top_k && ids.size() > top_k) {
@@ -1100,17 +1110,21 @@ std::string InvertedIndex::build_lead_blob(uint32_t window, uint32_t top_k, bool
         }
         if (ids.empty()) { append_varint(out, 0); continue; }
 
+        // tf per selected id = occurrences in the window
+        tfc.assign(ids.size(), 0);
+        for (size_t j = 0; j < wn; ++j) {
+            if (wid[j] < 0) continue;
+            for (size_t s = 0; s < ids.size(); ++s)
+                if (ids[s] == static_cast<uint32_t>(wid[j])) { ++tfc[s]; break; }
+        }
+
         const std::pair<uint32_t, uint32_t>* frow = fwd_data_.data() + fwd_offsets_[d];
         const std::pair<uint32_t, uint32_t>* fend = fwd_data_.data() + fwd_offsets_[d + 1];
         const uint32_t F = static_cast<uint32_t>(fend - frow);
         pairs.clear();
-        for (uint32_t id : ids) {
-            uint32_t tf = 0;
-            const std::string& s = id_to_term_[id];
-            for (size_t j = 0; j < wn; ++j)
-                if (wfull[j] == s) ++tf;
-            const uint8_t code = static_cast<uint8_t>(std::min<uint32_t>(tf, 3) - 1);
-            // forward rank of `id` in doc d's ascending-term-id forward row
+        for (size_t s = 0; s < ids.size(); ++s) {
+            const uint32_t id = ids[s];
+            const uint8_t code = static_cast<uint8_t>(std::min<uint32_t>(tfc[s], 3) - 1);
             const std::pair<uint32_t, uint32_t>* lb = std::lower_bound(
                 frow, fend, id,
                 [](const std::pair<uint32_t, uint32_t>& p, uint32_t v) { return p.first < v; });
@@ -1123,12 +1137,17 @@ std::string InvertedIndex::build_lead_blob(uint32_t window, uint32_t top_k, bool
         append_varint(out, static_cast<uint32_t>(pairs.size()));
         uint32_t prev = 0;
         for (const auto& pr : pairs) { append_varint(out, pr.first - prev); prev = pr.first; }
-        if (with_tf) {
-            const size_t nb = (pairs.size() + 3) / 4;
-            const size_t base = out.size();
+        if (tf_bits == 2) {
+            const size_t nb = (pairs.size() + 3) / 4, base = out.size();
             out.resize(base + nb, '\0');
             for (size_t j = 0; j < pairs.size(); ++j)
                 out[base + (j >> 2)] |= static_cast<char>((pairs[j].second & 3) << ((j & 3) * 2));
+        } else if (tf_bits == 1) {
+            const size_t nb = (pairs.size() + 7) / 8, base = out.size();
+            out.resize(base + nb, '\0');
+            for (size_t j = 0; j < pairs.size(); ++j)
+                if (pairs[j].second >= 1)  // code = min(tf,3)-1 >= 1  <=>  tf >= 2
+                    out[base + (j >> 3)] |= static_cast<char>(1 << (j & 7));
         }
     }
     std::vector<std::vector<std::string>>().swap(lead_tokens_captured_);  // release

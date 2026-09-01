@@ -48,8 +48,9 @@ import os
 from typing import Callable, Dict, FrozenSet, List, Optional
 
 NAME = "lead.bin"
-_MAGIC = b"LEADI3"
-_MAGIC4 = b"LEADI4"
+_MAGIC = b"LEADI3"     # membership only
+_MAGIC5 = b"LEADI5"    # + 1 bit / lead term: "repeats in the window" (systems Phase 3)
+_MAGIC4 = b"LEADI4"    # + 2 bits / lead term: min(tf, 3)  (legacy)
 _EMPTY: FrozenSet[int] = frozenset()
 
 
@@ -103,12 +104,13 @@ def _membership(rows: List[List]) -> List[FrozenSet[int]]:
     return [frozenset(i for i, _tf in r) for r in rows]
 
 
-def encode(rows: List[List], cpp, with_tf: bool = False) -> bytes:
-    """rows: per-doc [(term_id, tf)]. with_tf=False -> LEADI3 (membership
-    only, byte-identical to the frozen codec). with_tf=True -> LEADI4."""
+def encode(rows: List[List], cpp, tf_bits: int = 0) -> bytes:
+    """rows: per-doc [(term_id, tf)]. tf_bits 0 -> LEADI3 (membership),
+    1 -> LEADI5 (1 bit = repeats), 2 -> LEADI4 (2 bits = min(tf,3), legacy).
+    Byte-identical to Index.build_lead_blob() (parity oracle)."""
     cpp.ensure_forward_index()
     buf = io.BytesIO()
-    buf.write(_MAGIC4 if with_tf else _MAGIC)
+    buf.write(_MAGIC4 if tf_bits == 2 else _MAGIC5 if tf_bits == 1 else _MAGIC)
     _wv(buf, len(rows))
     fwd_ids = cpp.forward_term_ids
     for d, r in enumerate(rows):
@@ -124,21 +126,30 @@ def encode(rows: List[List], cpp, with_tf: bool = False) -> bytes:
         for e, _c in pairs:
             _wv(buf, e - prev)
             prev = e
-        if with_tf:
+        if tf_bits == 2:
             packed = bytearray((len(pairs) + 3) // 4)
             for j, (_e, c) in enumerate(pairs):
                 packed[j >> 2] |= (c & 3) << ((j & 3) * 2)
+            buf.write(packed)
+        elif tf_bits == 1:
+            packed = bytearray((len(pairs) + 7) // 8)
+            for j, (_e, c) in enumerate(pairs):
+                if c >= 1:
+                    packed[j >> 3] |= 1 << (j & 7)
             buf.write(packed)
     return buf.getvalue()
 
 
 def _decode(data: bytes, cpp):
-    """-> (rows: List[List[(term_id, tf)]], has_tf: bool). [] on bad magic."""
-    has_tf = data[:len(_MAGIC4)] == _MAGIC4
-    if not has_tf and data[:len(_MAGIC)] != _MAGIC:
+    """-> (rows: List[List[(term_id, tf)]], has_tf: bool). [] on bad magic.
+    LEADI5 decodes tf as 2 (repeats) or 1 -- the repeat_sqrt2 scorer only
+    needs >=2 vs 1, so tf=3 information is not recovered (nor needed)."""
+    m = data[:6]
+    bits = 2 if m == _MAGIC4 else 1 if m == _MAGIC5 else 0 if m == _MAGIC else -1
+    if bits < 0:
         return [], False
     cpp.ensure_forward_index()
-    pos = len(_MAGIC)
+    pos = 6
     count, pos = _rv(data, pos)
     fwd_ids = cpp.forward_term_ids
     rows = []
@@ -154,16 +165,22 @@ def _decode(data: bytes, cpp):
             prev += delta
             entries.append(prev)
         codes = [0] * k
-        if has_tf:
+        if bits == 2:
             nb = (k + 3) // 4
             blk = data[pos:pos + nb]
             pos += nb
             for j in range(k):
                 codes[j] = (blk[j >> 2] >> ((j & 3) * 2)) & 3
+        elif bits == 1:
+            nb = (k + 7) // 8
+            blk = data[pos:pos + nb]
+            pos += nb
+            for j in range(k):
+                codes[j] = 1 if (blk[j >> 3] >> (j & 7)) & 1 else 0
         fwd = fwd_ids(d)
         f = len(fwd)
         rows.append([(fwd[e] if e < f else e - f, c + 1) for e, c in zip(entries, codes)])
-    return rows, has_tf
+    return rows, bits > 0
 
 
 def decode_rows(data: bytes, cpp) -> List[FrozenSet[int]]:
@@ -187,9 +204,11 @@ def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
 
 
 def build(lead_tokens: List[List[str]], cpp, window: int, top_k: int,
-          with_tf: bool = False) -> bytes:
-    """Capture-side entrypoint: lead_tokens from Index.capture_lead_tokens()."""
-    return encode(lead_sets(lead_tokens, cpp, window, top_k), cpp, with_tf)
+          tf_bits: int = 0) -> bytes:
+    """Capture-side entrypoint (parity oracle): lead_tokens from
+    Index.capture_lead_tokens(). The shipped build path uses the pure-C++
+    Index.build_lead_blob() instead."""
+    return encode(lead_sets(lead_tokens, cpp, window, top_k), cpp, tf_bits)
 
 
 def save(blob: bytes, path: str) -> None:

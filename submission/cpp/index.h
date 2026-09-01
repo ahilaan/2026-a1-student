@@ -220,15 +220,16 @@ public:
         return lead_tokens_captured_;
     }
 
-    // LEADI4 SYSTEMS PASS Phase 2: the whole Python lead_index.lead_sets()
+    // LEADI4 SYSTEMS PASS Phase 2+3: the whole Python lead_index.lead_sets()
     // + encode() ported to C++ -- dedup (first-occurrence), resolve to
     // term ids (drop OOV), top-`top_k` by IDF (stable_sort, ties keep
-    // first-occurrence order), tf over the window, forward-rank, LEADI3/4
+    // first-occurrence order), tf over the window, forward-rank, LEADI3/4/5
     // serialisation. Operates on captured_lead_tokens(); releases them.
-    // Byte-identical to the Python codec (verified by the parity oracle
-    // test on all 9 collections). with_tf => LEADI4 (2-bit min(tf,3)
-    // codes); else LEADI3.
-    std::string build_lead_blob(uint32_t window, uint32_t top_k, bool with_tf);
+    // Byte-identical to the Python codec (parity oracle test, 9 collections).
+    //   tf_bits 0 -> LEADI3 (membership only)
+    //   tf_bits 1 -> LEADI5 (1 bit / lead term = "repeats in the window")
+    //   tf_bits 2 -> LEADI4 (2 bits / lead term = min(tf,3), legacy)
+    std::string build_lead_blob(uint32_t window, uint32_t top_k, int tf_bits);
 
     // Stable numeric term IDs + the per-term collection statistics the
     // weighted relevance-feedback models (custom_scorer.cpp's rm3_score /

@@ -57,10 +57,49 @@ index smaller.
 ---
 
 ## PHASE 1+2 — fuse lead capture into the C++ build + port selection/encode to C++
-_(pending)_
 
-## PHASE 3 — 1-bit repeat mask instead of 2-bit tf
-_(pending)_
+**Phase 1.** `build()` / `build_from_path()` take `capture_lead_window`;
+`build_shard` captures each doc's first-`window` analysed lead tokens (of
+its first 512 codepoints, `truncate_codepoints` == Python `str[:512]`)
+**from the same analysis pass** — no corpus re-stream, no JSON re-parse.
+The standalone `capture_lead_tokens()` (re-stream) stays as the parity
+oracle only.
+
+**Phase 2.** `InvertedIndex::build_lead_blob(window, top_k, tf_bits)` ports
+the whole `lead_index.lead_sets()` + `encode()` to C++:
+
+| step | rule (exactly the Python codec) |
+|---|---|
+| **document ordering** | internal id 0..N-1 = corpus order (shard concat) |
+| **dedup** | first occurrence of each token string in `toks[:window]` |
+| **resolve** | `term_to_id_` lookup; drop OOV (== `[i for i in map(tid,seen) if i>=0]`) |
+| **primary sort** | IDF descending (`term_idf_`, the BM25-smoothed value) |
+| **tie-break** | `std::stable_sort` → equal IDF keeps first-occurrence order (== Python `sorted(key=idf, reverse=True)`) |
+| **top-k** | keep the first 8 after the sort |
+| **tf** | occurrences of each selected id in `toks[:window]` (≥1) |
+| **term ordering on disk** | forward-rank ascending (`std::lower_bound` on the CSR row), escape `F + term_id` for a 512-cap-truncated token not in the forward list |
+
+Python codec kept as the oracle. **VERIFIED byte-identical** blob (C++ vs
+Python) on trec-covid, touche-v2 (49-doc 512-cap edge), fiqa, scifact,
+for LEADI3 / LEADI4 / LEADI5.
+
+Result: **ranking hash `9cf557b7` unchanged**, nDCG/MAP/index bytes
+identical, 95 tests pass. **build 12.6 s → 9.1 s** (capture fuse −1.2 s;
+`lead_sets`+`encode` 4.3 s of Python → `build_lead_blob` ~1.6 s of C++).
+
+## PHASE 3 — LEADI5: 1 repeat-bit per lead term (was 2-bit tf)
+
+The `repeat_sqrt2` scorer is `g(tf) = 1 if tf<2 else √2` — only the
+repeat/not-repeat bit is used, and the frozen `_lead_bonus` already only
+reads it. So the 2-bit `min(tf,3)` code (LEADI4) → **1 bit** "repeats in
+the window" (LEADI5): `ceil(k/8)` bytes/doc after the rank block, not
+`ceil(k/4)`.
+
+Ranking-preserving by construction: `_LEAD_TF` becomes `{ext: {tid: 2}}`
+for the repeat ids, `g_rep = g(2) = √2`, and `(v*g_rep if repeat else v)`
+is bit-identical to the frozen `v * g(tf_or_1)` (`v*1.0 == v` exactly).
+
+_(size / hash pending)_
 
 ## PHASE 4 — final lead-bonus scoring fully in C++
 _(pending)_

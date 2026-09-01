@@ -141,13 +141,13 @@ PYBIND11_MODULE(_core, m) {
         .def("forward_term_ids", &InvertedIndex::forward_term_ids, py::arg("internal_id"),
              "A document's distinct term ids, ascending. Needs ensure_forward_index().")
         .def("build_lead_blob",
-             [](InvertedIndex& idx, uint32_t window, uint32_t top_k, bool with_tf) {
-                 return py::bytes(idx.build_lead_blob(window, top_k, with_tf));
+             [](InvertedIndex& idx, uint32_t window, uint32_t top_k, int tf_bits) {
+                 return py::bytes(idx.build_lead_blob(window, top_k, tf_bits));
              },
-             py::arg("window"), py::arg("top_k"), py::arg("with_tf"),
-             "LEADI3/4 lead.bin blob, built entirely in C++ from the lead tokens captured "
-             "during build (capture_lead_window). Byte-identical to lead_index.encode(); "
-             "releases the captured tokens.")
+             py::arg("window"), py::arg("top_k"), py::arg("tf_bits"),
+             "LEADI3/5/4 lead.bin blob (tf_bits 0/1/2), built entirely in C++ from the lead "
+             "tokens captured during build (capture_lead_window). Byte-identical to "
+             "lead_index.encode(); releases the captured tokens.")
         .def("external_id", &InvertedIndex::external_id, py::arg("internal_id"),
              "External (corpus) doc id string for an internal doc id.")
         .def("set_lead_terms", &InvertedIndex::set_lead_terms, py::arg("sets"),

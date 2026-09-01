@@ -231,14 +231,14 @@ _LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for
 _IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
 # --- PHASE 2 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): saturated title TF.
-# When _LEAD_TF_MODE is set, build_index() persists a 2-bit
-# min(tf_in_first_12_tokens, 3) per lead term (LEADI4), load_index() fills
-# _LEAD_TF, and _lead_bonus() weights each lead term's contribution by
-# _LEAD_TF_MODE's g(tf). g(1) == 1 so a doc whose every lead term has tf==1
-# (the common case) is byte-identical to LEADI3 membership -- and
-# _LEAD_TF_MODE = None reproduces LEADI3 exactly (no LEADI4, no lookup).
+# When _LEAD_TF_MODE is set, build_index() persists a repeat/tf code per
+# lead term, load_index() fills _LEAD_TF, and _lead_bonus() weights each
+# lead term's contribution by _LEAD_TF_MODE's g(tf). g(1) == 1 so a doc
+# whose every lead term has tf==1 (the common case) is byte-identical to
+# LEADI3 membership -- and _LEAD_TF_MODE = None reproduces LEADI3 exactly.
 # Phase 2b: √x / min(2)^½ / 1+½ln x all give ~the same small gain; the
-# useful signal is essentially the 1-bit "this lead term repeats".
+# useful signal is essentially the 1-bit "this lead term repeats", so the
+# SHIPPED mode repeat_sqrt2 persists just that bit (LEADI5, systems Phase 3).
 _TF_G = {
     None: None,
     "repeat_sqrt2": lambda tf: 1.0 if tf < 2 else 1.4142135623730951,
@@ -246,6 +246,9 @@ _TF_G = {
     "x^.4": lambda tf: min(tf, 3) ** 0.4,
     "1+.5lnx": lambda tf: 1.0 + 0.5 * math.log(min(tf, 3)),
 }
+# lead.bin codec per mode: 0 = LEADI3 (membership), 1 = LEADI5 (1 repeat
+# bit / lead term), 2 = LEADI4 (2-bit min(tf,3), for the full-tf g's).
+_TF_BITS = {None: 0, "repeat_sqrt2": 1, "sqrt": 2, "x^.4": 2, "1+.5lnx": 2}
 _LEAD_TF_MODE = "repeat_sqrt2"   # key into _TF_G; None = LEADI3 membership (frozen)
 
 _LEAD_TF: dict = {}       # doc_id -> {term_id -> capped tf}; from LEADI4 or a research inject
@@ -289,7 +292,7 @@ def build_index(corpus_path: str, index_dir: str) -> None:
         # the bonus is disabled, so B0's index is unchanged. lead_sets +
         # encode are done in C++ (build_lead_blob, Phase 2).
         if _LEAD_BONUS:
-            blob = index._cpp.build_lead_blob(_LEAD_WINDOW, _LEAD_TOPK, bool(_LEAD_TF_MODE))
+            blob = index._cpp.build_lead_blob(_LEAD_WINDOW, _LEAD_TOPK, _TF_BITS.get(_LEAD_TF_MODE, 0))
             lead_index.save(blob, os.path.join(staging, lead_index.NAME))
         index_pack.pack(staging, os.path.join(index_dir, _PACK))
     finally:
@@ -388,24 +391,34 @@ def _lead_bonus(qid_idf: dict, qmass: float, docs) -> dict:
     if not _LEAD_BONUS or not _LEAD or qmass <= 0.0 or not qid_idf:
         return {}
     scale = _LEAD_BONUS / qmass
-    g = _LEAD_TF_G if (_LEAD_TF_G and _LEAD_TF) else None
+    tf_on = bool(_LEAD_TF_G and _LEAD_TF)
+    g_rep = _LEAD_TF_G(2) if tf_on else 1.0    # repeat multiplier (g(1) == 1 always)
+    lead_get = _LEAD.get
+    tf_get = _LEAD_TF.get
+    qidf_get = qid_idf.get
     out = {}
     for d in docs:
-        lead = _LEAD.get(d)
+        lead = lead_get(d)
         if not lead:
             continue
         hit = 0.0
-        if g is None:
+        if tf_on:
+            reps = tf_get(d)
+            if reps:
+                for i in lead:
+                    v = qidf_get(i)
+                    if v is not None:
+                        hit += (v * g_rep) if i in reps else v
+            else:
+                for i in lead:
+                    v = qidf_get(i)
+                    if v is not None:
+                        hit += v
+        else:
             for i in lead:
-                v = qid_idf.get(i)
+                v = qidf_get(i)
                 if v is not None:
                     hit += v
-        else:
-            tfd = _LEAD_TF.get(d, {})
-            for i in lead:
-                v = qid_idf.get(i)
-                if v is not None:
-                    hit += v * g(tfd.get(i, 1))
         if hit:
             out[d] = scale * hit
     return out

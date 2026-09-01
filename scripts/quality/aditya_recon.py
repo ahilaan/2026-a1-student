@@ -261,10 +261,10 @@ def build_tf():
         cpp.ensure_term_ids(); cpp.ensure_forward_index()
         toks = cpp.capture_lead_tokens(_corpus(n), 12)
         rows = lead_index.lead_sets(toks, cpp, 12, 8)
-        blob = lead_index.encode(rows, cpp, with_tf=True)
+        blob = lead_index.encode(rows, cpp, tf_bits=1)  # LEADI5 (1-bit repeat)
         lead_index.save(blob, str(idir / lead_index.NAME))
         ndoc = sum(1 for r in rows if any(tf >= 2 for _, tf in r))
-        print(f"  [{n:18s}] LEADI4  {len(rows)} docs  {ndoc} with a repeated lead term  "
+        print(f"  [{n:18s}] LEADI5  {len(rows)} docs  {ndoc} with a repeated lead term  "
               f"{len(blob)} B", flush=True)
 
 
