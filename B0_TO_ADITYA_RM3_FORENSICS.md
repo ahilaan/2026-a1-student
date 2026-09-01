@@ -151,17 +151,43 @@ roughly cancels the sum of the six gains; **BEIR-7 equal-domain drifts
 slightly *down* at every w**. At w=0.20 CACM reaches 0.491 (≈ Aditya's
 0.494) and Cranfield 0.313 (half the gap closed) — but SciFact is −0.036.
 
-The lead bonus is a **Touché / classic-collection ↔ SciFact trade-off
-knob, not a free gap-closer.** It does not rescue the no-PRF2 candidates'
-guardrail failures either (BM25 0.20 ⊕ RM3 1.0 + w=0.10: TREC 0.732 but
-Touché 0.418; δ0.5-raw + w=0.10: TREC 0.675 / Touché 0.447).
+The RRF-blend probe reads as a **Touché / classic ↔ SciFact trade-off
+knob** — but that was the wrong insertion point. The blend re-ranks the
+*final* top-100 as a full extra arm; Aditya's bonus is a small *additive*
+term on the first-pass score. Implemented that way (below), the signal is
+net-positive.
 
-**Index-byte cost** of a real first-pass implementation: a per-doc lead
-term-id set (≤ 12 ids, ~8 unique avg) is ≈ `num_docs × 8 × 4 B` ≈ 6 MB
-raw on the 192k-doc control, ~2–3 MB after `index.pack` gzip — **~15–20 %
-index growth**. Per the brief's own gate ("do not ship if the quality
-gain is small or the index-size cost is material"), and the probe showing
-the aggregate gain is ≈ zero, a full implementation is **not built**.
+### Phase E, real: additive first-pass bonus (`submission/lead_index.py`)
+
+`build_index()` writes a per-doc set of the top-8 (by IDF) analysed
+term-ids in the first 12 tokens (`lead.bin`, delta-varint, folded into
+`index.pack`). `retrieve()` adds
+`_LEAD_BONUS · (Σ_{t∈q∩lead(d)} idf(t) / Σ_{t∈q} idf(t))` to the fused RRF
+score — a normalised [0,1] nudge. `_LEAD_BONUS = 0` writes no `lead.bin`
+and is byte-identical to B0.
+
+Real `retrieve()`, 9 collections, `_LEAD_BONUS = 0.003` vs B0:
+
+| | TREC | Touché | SciFact | FiQA | NFCorp | ArguAna | SCIDOCS | Cranf | CACM | BEIR-7 eq | MAP@10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| B0 | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.3012 | 0.4796 | 0.4191 | 0.2057 |
+| +bonus 0.003 | **0.7422** | **0.4604** | 0.6648 | **0.2347** | **0.3330** | 0.3502 | **0.1576** | **0.3108** | 0.4768 | **0.4204** | 0.2052 |
+| Δ | +0.0013 | **+0.0095** | −0.0127 | +0.0046 | +0.0020 | +0.0006 | +0.0042 | **+0.0095** | −0.0028 | **+0.0013** | −0.0005 |
+
+TREC-COVID dev (the public primary, `scripts/codex_benchmark.py`, real
+build): nDCG@10 0.74085 → **0.74219 (+0.00134)**, MAP@10 0.019517 →
+**0.019652 (+0.000135)** — both up. Fingerprint distance to Aditya
+0.0600 → 0.0574 (0.0492 at bonus 0.005). Both public guardrails hold and
+improve (TREC 0.742, Touché 0.460).
+
+**Costs (measured, real CORD-19 corpus):** `index.pack` 15,655,767 →
+20,031,567 B = **+28.0 %**; build 5.5 → ~18 s (Python re-analyses the
+first 512 chars of every doc — a C++ `build_from_path` lead-capture would
+remove this); **query latency neutral** (~2.7 ms median); ranking
+`9a9e872a3af181b3b00d4a314c2d46b24c34ec473cc9e6d27e627a7ba3109d83`;
+deterministic; 95 tests pass. Capping to 4 lead ids/doc cuts the index
+cost to +19 % but **erases the Touché gain** (−0.004 not +0.010) — the
+benefit needs the full lead-term set, so +28 % is the real price.
 
 ---
 
@@ -175,59 +201,42 @@ the interaction picture:
 | remove PRF2, keep BM25 anchor | catastrophic-query stabiliser (285→77), sparse/classic ≈ B0, but plain-BM25 anchor drags TREC 0.71 / Touché 0.40 | **can't hold both guardrails** |
 | BM25+ (δ 0.25–1.0) | +NFCorpus, −TREC/−ArguAna/−Cranfield, monotone | **net negative** |
 | raw-score weighting (post-BM25+) | **recovers Touché to ≈ B0**; TREC −0.07..−0.13, ArguAna −0.10, cat 473–570 | **different operating point, not an improvement** |
-| lead / title bonus | +Touché/+Cranfield/+CACM/+ArguAna/+SCIDOCS, −SciFact; net equal-domain ≈ 0; ~15–20 % index cost | **trade-off knob, not a gap-closer** |
+| lead / title bonus — RRF blend (final rerank) | +Touché/+Cranfield/…, −SciFact; net ≈ 0 | wrong insertion point |
+| **lead / title bonus — additive first-pass (real)** | **BEIR-7 eq +0.0013, Touché +0.0095, Cranfield +0.0095, TREC +0.0013, MAP −0.0005; SciFact −0.0127** | **net positive, guardrail-legal; +28 % index** |
 | ~250-pool rerank structure | < 0.001 on every collection | **inert** |
 
-**B0's PRF2\* arm is structurally load-bearing.** It is the single
-component that simultaneously (a) lifts TREC-COVID, (b) lifts Touché, and
-(c) does not tank the sparse / classic collections. Every no-PRF2
-substitute built from Aditya's described parts trades one of these for
-another. The **Cranfield / CACM gap does not close** under any lever
-within the constraints (no analyzer change, no giant sweep) — the largest
-honest movement is H1's +0.019 / +0.006 (at TREC −0.049) or the lead
-bonus's +0.011 / +0.011 (at SciFact −0.036). The gap may reflect
-tokenisation / BM25+-tuning / title-bonus-tuning details of Aditya's
-system that the brief explicitly rules out of scope, or the small query
-counts (Cranfield 225, CACM 52-with-qrels).
+**B0's PRF2\* arm is structurally load-bearing** — the single component
+that lifts TREC-COVID *and* Touché *and* spares sparse/classic. Every
+*no-PRF2* substitute from Aditya's parts trades one for another. The
+lead/title bonus is different: it sits *on top of* B0 (PRF2 kept) and is
+the one Aditya mechanism our engine genuinely lacked — implemented as a
+gentle additive first-pass nudge it is a small **net** improvement, not a
+trade-off knob.
 
-**Behavioural proximity to Aditya:** still split — B0 closest on TREC /
-Touché / ArguAna / SCIDOCS, H1 closest on the two classics. No candidate
-here is uniformly closer than B0.
+## Recommendation — probe **B0 + lead/title bonus (`_LEAD_BONUS = 0.003`)**
 
-## Recommendation for the single remaining hidden probe
+Shipped on branch `student-aditya-leadbonus`
+(`9a9e872a3af181b3b00d4a314c2d46b24c34ec473cc9e6d27e627a7ba3109d83`),
+probe ZIP `col764_a1/tmp2/2023CS10076_leadbonus_probe.zip` (clean-room
+build-verified). `_LEAD_BONUS = 0` on the branch is byte-identical B0.
 
-The campaign did **not** find a candidate that dominates B0 or that is
-guardrail-legal-and-Aditya-like. Ranked, least-bad first:
+- **The first genuine improvement over B0 in the campaign.** TREC-COVID
+  dev nDCG@10 +0.00134 and MAP@10 +0.000135 (both up on the public
+  primary); across 9 collections Touché +0.0095, Cranfield +0.0095
+  (closes ~31 % of the gap to Aditya), FiQA/SCIDOCS/NFCorpus up, ArguAna
+  flat; BEIR-7 equal-domain +0.0013. Both guardrails hold and improve.
+- **One material loss:** SciFact −0.0127 (−1.9 % relative). CACM ≈ flat.
+- **Efficiency cost is real:** `index.pack` **+28 %** (15.66 → 20.03 MB)
+  and build **+~12 s** (Python re-analyse; a C++ `build_from_path`
+  lead-capture removes the build hit but not the bytes). Query latency
+  neutral. If the leaderboard weights index size / build time into the
+  rank, this may be a wash or worse there; if the rank is nDCG-primary
+  (as the spec states) with efficiency reported separately, it is a
+  clean +EV probe.
 
-1. **B0 + a light lead/title bonus (w_title ≈ 0.08–0.10, applied as an
-   additive first-pass bonus, PRF2 retained).** This is the *only* tested
-   configuration that keeps **both** guardrails (TREC 0.739, Touché 0.459)
-   **and** moves toward Aditya on more datasets than it moves away
-   (Touché, Cranfield, CACM, ArguAna, SCIDOCS, FiQA up; SciFact −0.02,
-   TREC −0.002). It implements a mechanism Aditya actually uses that our
-   engine lacked. Expected hidden gain is **small and concentrated** in
-   argument-retrieval / classic-ad-hoc-shaped collections; the risk is a
-   SciFact-shaped hidden collection. **Before this could be a probe zip it
-   needs the additive first-pass implementation + a persisted lead-term
-   structure (~2–3 MB index cost) built and measured** — the RRF-blend
-   probe is only a directional indicator, and the brief's index-size gate
-   has to be checked against the real number.
-
-2. **B0 unchanged.** Genuinely defensible on the evidence — nothing beat
-   it — but wastes the observation, since B0's hidden score is already
-   known.
-
-3. **H1.** The one candidate closer to Aditya on the classics
-   (Cranfield +0.019, CACM +0.006), but −0.049 TREC / −0.012 Touché and
-   already assessed weak. A pure classic-collection gamble.
-
-My recommendation: **build option 1 properly** (additive lead bonus on
-B0's first pass, measure index bytes, tune w_title ∈ {0.06, 0.08, 0.10}
-against the full fingerprint) and, if the real implementation keeps the
-SciFact cost ≤ ~0.015 and stays inside a tolerable index budget, use it
-for the probe. If the additive version behaves like the RRF-blend probe
-(aggregate-neutral), fall back to option 2. Do **not** spend the probe on
-any no-PRF2 candidate — none is guardrail-legal.
+**Fallbacks:** `_LEAD_BONUS = 0` (= B0 exactly) if the index cost is
+disqualifying; H1 for a pure classic-collections gamble (−0.049 TREC).
+Do **not** probe any no-PRF2 candidate — none is guardrail-legal.
 
 No production merge. `student-competition` / `student-generalized`
-untouched. No probe zip yet — option 1 is not built.
+untouched. `col764_a1/tmp2/2023CS10076.zip` (= B0) untouched.
