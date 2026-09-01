@@ -168,12 +168,33 @@ scratch buffers (`score_scratch_`, `touched_flags_`) with per-query reset
 — it is not map-based. No ranking-preserving structural change with a
 lead-systems rationale remains.
 
+### Phase 5 follow-up — inlining `lead_bonuses` into the C++ fusion (EVALUATED, DEFERRED)
+
+Post-freeze profile of the real `retrieve()` (LEADI5, TREC-COVID,
+`tmp/prof_postfuse.py`, 40 reps × 50 q): full query median **2.70 ms** /
+mean 2.76 ms. Stage means: `prf2_rm3_fusion_score` **2.319 ms (84%)**;
+`lead_bonuses` C++ call + dict build **0.153 ms**; `_rrf_fuse` 0.083 ms;
+`cand` union 0.032 ms; `_lead_query_ctx` 0.028 ms.
+
+The whole post-fusion lead path is **0.27 ms mean**. Absorbing the RRF +
+lead adjustment + top-k sort into one C++ call over internal doc ids
+recovers at best ~0.15–0.20 ms (median `retrieve()` ~2.70 → ~2.55 ms —
+already well under the 2.9 ms target). It is **not** low-risk: `_rrf_fuse`
+breaks ties on `(-score, external_id_string)` with Python code-point
+ordering, and the cross-arm float accumulation order (bm25→prf2→rm3→bonus)
+would both have to be reproduced byte-for-byte in C++ against corpora that
+cannot be fully enumerated. Low-probability hash risk, but the hard-stop
+rule is absolute. **Not done.** Systems latency is PRF/RM3-bound and
+closed at LEADI5-optimized.
+
 ## PHASE 7 — canonical systems benchmark
 
-**Optimized candidate:** `student-aditya-recon-sys` HEAD `49d9a9e`,
-`_LEAD_BONUS=0.003 _LEAD_TF_MODE=repeat_sqrt2` (LEADI5). Probe zip
-`col764_a1/tmp2/2023CS10076_leadi5_probe.zip`, clean-room verified
-(git archive → fresh extract → compile from source → graded benchmark).
+**Optimized candidate:** tag `leadi5-systems-frozen` (= `student-aditya-recon-sys`
+HEAD), `_LEAD_BONUS=0.003 _LEAD_TF_MODE=repeat_sqrt2` (LEADI5). The commit SHA
+is intentionally not pinned here — it moves whenever this file is re-committed;
+the tag and the ranking hash `9cf557b7` are the stable identifiers. Probe zip
+`col764_a1/tmp2/2023CS10076_leadi5_probe.zip` is `git archive` of that tag,
+clean-room verified (fresh extract → compile from source → graded benchmark).
 
 | | B0 | LEADI3 (`leadi3-frozen`) | **LEADI4 (`leadi4-frozen`)** | **LEADI5 optimized** |
 |---|---:|---:|---:|---:|
