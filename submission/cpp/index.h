@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -183,6 +184,22 @@ public:
     }
     const std::string& term_for_id(uint32_t term_id) const { return id_to_term_[term_id]; }
 
+    // PHASE 1 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): the frozen LEADI3
+    // per-doc lead term-id sets, pushed in from Python at load so the C++
+    // first pass (custom_scorer.cpp's feedback_set) can add an upstream
+    // title/lead bonus. Internal-doc-id order; each row is sorted so
+    // membership is a binary_search. Empty (default) => every lead code
+    // path is inert and the fusion is bit-identical to B0/LEADI3.
+    void set_lead_terms(std::vector<std::vector<uint32_t>> sets) {
+        for (auto& s : sets) std::sort(s.begin(), s.end());
+        lead_terms_ = std::move(sets);
+    }
+    bool has_lead_terms() const { return !lead_terms_.empty(); }
+    const std::vector<uint32_t>& lead_terms(uint32_t internal_id) const {
+        static const std::vector<uint32_t> kEmpty;
+        return internal_id < lead_terms_.size() ? lead_terms_[internal_id] : kEmpty;
+    }
+
     // Lead/title capture (submission/lead_index.py): re-stream corpus_path
     // in C++ and return, per document in internal-id (corpus) order, the
     // first `window` analysed tokens of that document's first 512 Unicode
@@ -313,6 +330,8 @@ private:
     mutable std::vector<double> bm25_denom_;
     mutable double ub_k1_ = -1.0, ub_b_ = -1.0;
     mutable std::vector<double> bm25_ub_;  // by term id
+
+    std::vector<std::vector<uint32_t>> lead_terms_;  // PHASE 1: per-doc sorted lead term ids
 
     mutable bool term_ids_ready_ = false;
     mutable std::unordered_map<std::string, uint32_t> term_to_id_;

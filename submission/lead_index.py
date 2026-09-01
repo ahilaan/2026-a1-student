@@ -106,19 +106,19 @@ def encode(sets: List[FrozenSet[int]], cpp) -> bytes:
     return buf.getvalue()
 
 
-def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
+def decode_rows(data: bytes, cpp) -> List[FrozenSet[int]]:
+    """Per internal doc id (0..N-1), the lead term-id set. [] on bad magic."""
     if data[:len(_MAGIC)] != _MAGIC:
-        return {}
+        return []
     cpp.ensure_forward_index()
     pos = len(_MAGIC)
     count, pos = _rv(data, pos)
     fwd_ids = cpp.forward_term_ids
-    ext = cpp.external_id
-    out: Dict[str, FrozenSet[int]] = {}
+    rows: List[FrozenSet[int]] = []
     for d in range(count):
         k, pos = _rv(data, pos)
         if not k:
-            out[ext(d)] = _EMPTY
+            rows.append(_EMPTY)
             continue
         entries = []
         prev = 0
@@ -128,8 +128,13 @@ def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
             entries.append(prev)
         fwd = fwd_ids(d)
         f = len(fwd)
-        out[ext(d)] = frozenset(fwd[e] if e < f else e - f for e in entries)
-    return out
+        rows.append(frozenset(fwd[e] if e < f else e - f for e in entries))
+    return rows
+
+
+def decode(data: bytes, cpp) -> Dict[str, FrozenSet[int]]:
+    ext = cpp.external_id
+    return {ext(d): s for d, s in enumerate(decode_rows(data, cpp))}
 
 
 def build(lead_tokens: List[List[str]], cpp, window: int, top_k: int) -> bytes:
@@ -142,17 +147,26 @@ def save(blob: bytes, path: str) -> None:
         fh.write(blob)
 
 
-def load(path: str, cpp) -> Dict[str, FrozenSet[int]]:
-    """{doc_id -> frozenset(term_id)} from a LEADI3 file (raw, or a stray
-    gzip wrapper from an old fixture). Unknown magic -> {} (bonus disabled),
-    never an exception."""
+def _read(path: str) -> bytes:
     if not os.path.isfile(path):
-        return {}
+        return b""
     with open(path, "rb") as fh:
         data = fh.read()
     if data[:2] == b"\x1f\x8b":
         try:
-            data = gzip.decompress(data)
+            return gzip.decompress(data)
         except OSError:
-            return {}
-    return decode(data, cpp)
+            return b""
+    return data
+
+
+def load(path: str, cpp) -> Dict[str, FrozenSet[int]]:
+    """{doc_id -> frozenset(term_id)} from a LEADI3 file (raw, or a stray
+    gzip wrapper from an old fixture). Unknown magic -> {} (bonus disabled),
+    never an exception."""
+    return decode(_read(path), cpp)
+
+
+def load_rows(path: str, cpp) -> List[FrozenSet[int]]:
+    """Internal-doc-id-ordered lead sets (for Index.set_lead_terms)."""
+    return decode_rows(_read(path), cpp)

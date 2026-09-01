@@ -208,8 +208,17 @@ _LEAD_WINDOW = 12
 _LEAD_BONUS = 0.003
 _LEAD_TOPK = 8            # highest-IDF lead term ids kept per doc (storage cap)
 
+# --- PHASE 1 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): apply the SAME
+# IDF lead-coverage term to the FIRST-PASS BM25 score (inside the shared
+# feedback_set, before feedback-doc selection) instead of / in addition to
+# the final fused score. 0 = off (no upstream effect; identical to LEADI3
+# / B0 depending on _LEAD_BONUS). BM25-score scale != RRF scale, so this
+# weight is unrelated to _LEAD_BONUS -- sweep it separately.
+_LEAD_UPSTREAM_W = 0.0
+
 _INDEX: Optional[InvertedIndex] = None
 _LEAD: dict = {}          # doc_id -> frozenset(lead term ids); {} when disabled/absent
+_LEAD_ROWS: list = []     # internal-doc-id-ordered lead sets (pushed to C++ for the upstream bonus)
 _IDF_CACHE: dict = {}     # term -> BM25-smoothed idf, cleared on load_index()
 
 
@@ -264,28 +273,36 @@ def load_index(index_dir: str) -> None:
     C++ loader reads fully into RAM (nothing is mmap'd), so the scratch dir
     is deleted immediately after. Falls back to reading `index_dir`
     directly if it already holds the raw v4 files (older indexes / tests)."""
-    global _INDEX, _LEAD
+    global _INDEX, _LEAD, _LEAD_ROWS
     _IDF_CACHE.clear()
     _LEAD = {}
+    _LEAD_ROWS = []
+    lead_active = bool(_LEAD_BONUS) or bool(_LEAD_UPSTREAM_W)
     pack_path = os.path.join(index_dir, _PACK)
     if os.path.isfile(pack_path):
         staging = tempfile.mkdtemp(prefix="spidx_load_")
         try:
             index_pack.unpack(pack_path, staging)
             _INDEX = InvertedIndex.load(staging)
-            if _LEAD_BONUS:
+            if lead_active:
                 # normally folded into index.pack (build_index); also accept
                 # a lead.bin sitting next to the pack (test fixtures). The
                 # LEADI3 codec decodes forward-term ranks, so it needs the
-                # forward index -- lead_index.load() triggers it.
-                _LEAD = lead_index.load(os.path.join(staging, lead_index.NAME), _INDEX._cpp) \
-                    or lead_index.load(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+                # forward index -- lead_index.load_rows() triggers it.
+                _LEAD_ROWS = lead_index.load_rows(os.path.join(staging, lead_index.NAME), _INDEX._cpp) \
+                    or lead_index.load_rows(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     else:
         _INDEX = InvertedIndex.load(index_dir)
+        if lead_active:
+            _LEAD_ROWS = lead_index.load_rows(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+    if _LEAD_ROWS:
         if _LEAD_BONUS:
-            _LEAD = lead_index.load(os.path.join(index_dir, lead_index.NAME), _INDEX._cpp)
+            ext = _INDEX._cpp.external_id
+            _LEAD = {ext(d): s for d, s in enumerate(_LEAD_ROWS)}
+        if _LEAD_UPSTREAM_W:
+            _INDEX._cpp.set_lead_terms([sorted(s) for s in _LEAD_ROWS])
     bm25.build(_INDEX)
     boolean_vsm.build(_INDEX)
     custom_scorer.build(_INDEX)
@@ -310,23 +327,25 @@ def _idf(term: str) -> float:
     return v
 
 
-def _lead_bonus(query: str, docs) -> dict:
-    """bonus(d) = _LEAD_BONUS * IDF-weighted fraction of the query present in
-    d's lead window. Empty when the bonus is disabled or no lead data was
-    loaded -- retrieve() then behaves exactly as the frozen B0 fusion."""
-    if not _LEAD_BONUS or not _LEAD:
-        return {}
+def _lead_query_ctx(query: str):
+    """(qid_idf, qmass): {query term id -> its BM25-smoothed IDF} over the
+    DISTINCT analysed query terms (OOV dropped), and the IDF mass over all
+    distinct query terms (OOV contribute 0). Shared by the final bonus and
+    the PHASE 1 upstream bonus so both score the same coverage function."""
     qterms = set(_INDEX._cpp.analyze(query))
     qmass = sum(_idf(t) for t in qterms)
-    if qmass <= 0.0:
-        return {}
-    # query term id -> its idf (ids line up with the stored lead ids)
     qid_idf = {}
     for t in qterms:
         i = _INDEX._cpp.term_id_for(t)
         if i >= 0:
             qid_idf[i] = _idf(t)
-    if not qid_idf:
+    return qid_idf, qmass
+
+
+def _lead_bonus(qid_idf: dict, qmass: float, docs) -> dict:
+    """bonus(d) = _LEAD_BONUS * IDF-weighted fraction of the query present in
+    d's lead window, over the final-fusion candidate set `docs`."""
+    if not _LEAD_BONUS or not _LEAD or qmass <= 0.0 or not qid_idf:
         return {}
     scale = _LEAD_BONUS / qmass
     out = {}
@@ -384,10 +403,21 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
             "manually, do the same."
         )
     depth = max(k, _FUSION_DEPTH)
+    # PHASE 1: the analysed-query lead context is needed by the upstream
+    # bonus (inside the C++ first pass) and/or the final bonus below.
+    qid_idf, qmass = ({}, 0.0)
+    up_ids, up_idf = [], []
+    if (_LEAD_BONUS or _LEAD_UPSTREAM_W) and _LEAD_ROWS:
+        qid_idf, qmass = _lead_query_ctx(query)
+        if _LEAD_UPSTREAM_W and qmass > 0.0 and qid_idf:
+            up_ids = list(qid_idf.keys())
+            up_idf = [qid_idf[i] for i in up_ids]
     # One combined pass: the analyze, first-pass BM25 feedback set, the
     # feedback-doc forward scan and the re-score-pool traversal are shared
     # by all three arms. p_emit_bm25=True adds the first-pass BM25 top-`depth`
     # (a slice of the already-sorted feedback ranking -- no extra retrieval).
+    # lead_upstream_w != 0 adds the IDF lead-coverage bonus to the first-pass
+    # BM25 score (feedback selection + BM25 arm + RM3 posterior + pool).
     prf_ranked, rm3_ranked, bm25_ranked = custom_scorer.prf2_rm3_fusion_score(
         query, depth, k1=_BM25_K1, b=_BM25_B,
         p_feedback_docs=_PRF2_FEEDBACK_DOCS, p_expansion_terms=_PRF2_EXPANSION_TERMS,
@@ -400,6 +430,8 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         p_anchor_eta=_PRF2_ANCHOR_ETA, p_exp_cap_rho=_PRF2_EXP_CAP_RHO,
         p_bm25_reg_beta=_PRF2_BM25_REG_BETA, p_cov_gamma=_PRF2_COV_GAMMA,
         p_emit_bm25=True,
+        lead_upstream_w=_LEAD_UPSTREAM_W if up_ids else 0.0,
+        lead_q_ids=up_ids, lead_q_idf=up_idf, lead_q_mass=qmass,
     )
     if not prf_ranked and not rm3_ranked:
         return bm25_ranked[:k]
@@ -408,5 +440,5 @@ def retrieve(query: str, k: int = 10) -> List[Tuple[str, float]]:
         cand = {d for d, _ in prf_ranked} | {d for d, _ in rm3_ranked}
         if bm25_ranked:
             cand |= {d for d, _ in bm25_ranked}
-        lb = _lead_bonus(query, cand)
+        lb = _lead_bonus(qid_idf, qmass, cand)
     return _rrf_fuse(prf_ranked, rm3_ranked, k, bm25_ranked, lb)

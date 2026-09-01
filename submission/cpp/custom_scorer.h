@@ -372,6 +372,22 @@ std::vector<std::pair<std::string, double>> prf2_score(const InvertedIndex& inde
 // cross-dataset `student-competition` fusion adds
 // (CROSS_DATASET_SCORE_MAXIMIZATION_LOG.md). The pybind wrapper drops it
 // unless p_emit_bm25=True so existing 2-tuple callers are unaffected.
+// PHASE 1 (ADITYA_RECONSTRUCTION_FINAL_CAMPAIGN.md): optional additive
+// lead/title bonus on the FIRST-PASS BM25 score -- applied inside the
+// shared feedback_set() BEFORE feedback-doc selection, so it perturbs the
+// BM25 arm, the RM3 posterior P(d|q), both arms' feedback docs and the
+// shared rescore-pool selection. This is Aditya's title-bonus-in-the-
+// first-pass, not our final-stage reranker.
+//   bonus(d) = w * ( Σ_{j : q_ids[j] ∈ lead(d)} q_idf[j] ) / q_mass
+// w == 0, empty q_ids, q_mass <= 0, or no lead sets loaded => a complete
+// no-op: the fusion is bit-identical to the frozen B0 / LEADI3 first pass.
+struct LeadUpstream {
+    double w = 0.0;
+    std::vector<uint32_t> q_ids;   // distinct in-vocab analysed query term ids
+    std::vector<double> q_idf;     // parallel IDF (retrieve.py _idf == index.term_idf)
+    double q_mass = 0.0;           // Σ IDF over distinct query terms (OOV contributes 0)
+};
+
 std::tuple<std::vector<std::pair<std::string, double>>, std::vector<std::pair<std::string, double>>,
            std::vector<std::pair<std::string, double>>>
 prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int k, double k1, double b,
@@ -381,7 +397,7 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
                       int rescore_pool, int r_adapt_target = 0, double p_stab_demote = 1.0,
                       double p_anchor_eta = 0.0, double p_exp_cap_rho = 0.0, double p_bm25_reg_beta = 0.0,
-                      double p_cov_gamma = 0.0);
+                      double p_cov_gamma = 0.0, const LeadUpstream* lead_upstream = nullptr);
 
 // Query Likelihood with Dirichlet smoothing (PLAN P5 §10.1), run as a
 // reranker over a BM25 top-`pool` candidate set (absent query terms

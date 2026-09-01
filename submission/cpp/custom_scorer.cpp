@@ -708,7 +708,8 @@ namespace {
 std::vector<std::pair<uint32_t, double>> feedback_set(const InvertedIndex& index,
                                                       const std::unordered_map<std::string, uint32_t>& orig_qtf,
                                                       double k1, double b, int feedback_docs,
-                                                      double plus_delta = 0.0) {
+                                                      double plus_delta = 0.0,
+                                                      const LeadUpstream* lead = nullptr) {
     std::unordered_map<std::string, double> orig_weights;
     for (auto& kv : orig_qtf) orig_weights[kv.first] = static_cast<double>(kv.second);
 
@@ -716,6 +717,22 @@ std::vector<std::pair<uint32_t, double>> feedback_set(const InvertedIndex& index
     std::vector<uint8_t>& flags = index.touched_flags();
     std::vector<uint32_t> touched;
     accumulate_bm25(index, orig_weights, k1, b, scratch, flags, touched, plus_delta);
+
+    // PHASE 1: additive upstream lead/title bonus on the first-pass BM25
+    // score, before feedback-doc selection. A query term in lead(d) is by
+    // construction a term of d, so d is already in `touched` -- no new
+    // docs enter the pool, only their scores move.
+    if (lead && lead->w != 0.0 && lead->q_mass > 0.0 && !lead->q_ids.empty() && index.has_lead_terms()) {
+        const double scale = lead->w / lead->q_mass;
+        for (uint32_t doc : touched) {
+            const std::vector<uint32_t>& lt = index.lead_terms(doc);
+            if (lt.empty()) continue;
+            double hit = 0.0;
+            for (std::size_t j = 0; j < lead->q_ids.size(); ++j)
+                if (std::binary_search(lt.begin(), lt.end(), lead->q_ids[j])) hit += lead->q_idf[j];
+            if (hit != 0.0) scratch[doc] += scale * hit;
+        }
+    }
 
     std::vector<std::pair<uint32_t, double>> initial;
     initial.reserve(touched.size());
@@ -1647,7 +1664,8 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
                       int r_feedback_docs, int r_feedback_terms, double r_lambda_orig, double r_mu, double r_temp,
                       bool r_rank_weight, double r_rank_c, double r_idf_weight, double r_min_support,
                       int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
-                      double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma) {
+                      double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma,
+                      const LeadUpstream* lead_upstream) {
     using Ranking = std::vector<std::pair<std::string, double>>;
     // FINAL_PRF2_ROBUSTNESS_PASS result-side regularizers. P1 (cap) and P3
     // (coverage) both need each pooled doc's PRF2 score split into an
@@ -1668,7 +1686,11 @@ prf2_rm3_fusion_score(const InvertedIndex& index, const std::string& query, int 
     // what the shorter call would have produced).
     const int pool_n_p = rescore_pool > 0 ? std::max(p_feedback_docs, rescore_pool) : p_feedback_docs;
     const int pool_n_r = rescore_pool > 0 ? std::max(r_feedback_docs, rescore_pool) : r_feedback_docs;
-    auto initial = feedback_set(index, orig_qtf, k1, b, std::max(pool_n_p, pool_n_r));
+    // PHASE 1: `lead_upstream` (w != 0) adds the IDF lead-coverage bonus to
+    // every first-pass BM25 score here, so `initial` -- and thus the BM25
+    // arm, the RM3 posterior, both arms' feedback docs and the rescore
+    // pool -- all see the title-aware ranking. nullptr / w == 0 => inert.
+    auto initial = feedback_set(index, orig_qtf, k1, b, std::max(pool_n_p, pool_n_r), 0.0, lead_upstream);
 
     std::unordered_map<std::string, double> orig_as_double;
     for (auto& kv : orig_qtf) orig_as_double[kv.first] = static_cast<double>(kv.second);

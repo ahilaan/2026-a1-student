@@ -138,6 +138,9 @@ PYBIND11_MODULE(_core, m) {
              "A document's distinct term ids, ascending. Needs ensure_forward_index().")
         .def("external_id", &InvertedIndex::external_id, py::arg("internal_id"),
              "External (corpus) doc id string for an internal doc id.")
+        .def("set_lead_terms", &InvertedIndex::set_lead_terms, py::arg("sets"),
+             "PHASE 1: push the LEADI3 per-doc lead term-id sets (internal-id order) into "
+             "the index so the C++ first pass can add an upstream title/lead bonus.")
         .def("boolean_search",
              [](const InvertedIndex& idx, const std::string& query, const std::string& mode) {
                  return boolean_search(idx, query, mode);
@@ -282,11 +285,19 @@ PYBIND11_MODULE(_core, m) {
                 double p_ew, double p_sf, bool p_rw, double p_rc, bool p_tid, int p_wm, int r_fd, int r_ft,
                 double r_lo, double r_mu, double r_temp, bool r_rw, double r_rc, double r_iw, double r_ms,
                 int rescore_pool, int r_adapt_target, double p_stab_demote, double p_anchor_eta,
-                double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma, bool p_emit_bm25) -> py::object {
+                double p_exp_cap_rho, double p_bm25_reg_beta, double p_cov_gamma, bool p_emit_bm25,
+                double lead_upstream_w, std::vector<uint32_t> lead_q_ids, std::vector<double> lead_q_idf,
+                double lead_q_mass) -> py::object {
+                 LeadUpstream lu;
+                 lu.w = lead_upstream_w;
+                 lu.q_ids = std::move(lead_q_ids);
+                 lu.q_idf = std::move(lead_q_idf);
+                 lu.q_mass = lead_q_mass;
+                 const LeadUpstream* lp = (lead_upstream_w != 0.0 && !lu.q_ids.empty()) ? &lu : nullptr;
                  auto res = prf2_rm3_fusion_score(idx, query, k, k1, b, p_fd, p_et, p_ew, p_sf, p_rw, p_rc, p_tid,
                                                   p_wm, r_fd, r_ft, r_lo, r_mu, r_temp, r_rw, r_rc, r_iw, r_ms,
                                                   rescore_pool, r_adapt_target, p_stab_demote, p_anchor_eta,
-                                                  p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma);
+                                                  p_exp_cap_rho, p_bm25_reg_beta, p_cov_gamma, lp);
                  if (p_emit_bm25)
                      return py::make_tuple(std::get<0>(res), std::get<1>(res), std::get<2>(res));
                  return py::make_tuple(std::get<0>(res), std::get<1>(res));
@@ -299,7 +310,9 @@ PYBIND11_MODULE(_core, m) {
              py::arg("r_rank_weight") = false, py::arg("r_rank_c") = 60.0, py::arg("r_idf_weight") = 0.5,
              py::arg("r_min_support") = 0.15, py::arg("rescore_pool") = 500, py::arg("r_adapt_target") = 0,
              py::arg("p_stab_demote") = 1.0, py::arg("p_anchor_eta") = 0.0, py::arg("p_exp_cap_rho") = 0.0,
-             py::arg("p_bm25_reg_beta") = 0.0, py::arg("p_cov_gamma") = 0.0, py::arg("p_emit_bm25") = false)
+             py::arg("p_bm25_reg_beta") = 0.0, py::arg("p_cov_gamma") = 0.0, py::arg("p_emit_bm25") = false,
+             py::arg("lead_upstream_w") = 0.0, py::arg("lead_q_ids") = std::vector<uint32_t>{},
+             py::arg("lead_q_idf") = std::vector<double>{}, py::arg("lead_q_mass") = 0.0)
         .def("bo1_score",
              [](const InvertedIndex& idx, const std::string& query, int k, double k1, double b, int feedback_docs,
                 int feedback_terms, double expansion_weight) {
