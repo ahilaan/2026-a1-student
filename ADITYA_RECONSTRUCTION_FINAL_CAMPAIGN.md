@@ -483,7 +483,87 @@ without a proven ranking hypothesis.
 
 ---
 
-## Final recommendation
+## CAMPAIGN SYNTHESIS
 
-_(pending — ranked among B0 / LEADI3 / best reconstructed candidate, with
-an explicit call for the single remaining hidden probe)_
+| phase | mechanism | verdict |
+|---|---|---|
+| 1 | lead signal **upstream** (into feedback-doc selection) | **net negative** — erodes the Touché gain; alone and combined with the final bonus. Moves toward Aditya's *fingerprint* but not his *quality*. |
+| 2 | **title tf** (√-damped, final position) | **small win** — the only genuine improvement. `repeat_sqrt2` → LEADI4. |
+| 3 | **BM25+** on the feedback first pass | **net negative, monotone** — TREC −0.011…−0.029, cat20 33→70. Title pairing does not rescue it. Rejected permanently. |
+| 4 | **raw feedback weighting** `w_i = s_i/Σs_j` (the core hypothesis) | **net negative, decisive** — eqavg −0.007, ArguAna −0.034, cat20 33→180. Rejected. |
+| 5 | score-level BM25/RM3 mixing | **not run** — gate (a credible title-aware first pass) not met. |
+| 6 | query stopwords (what/how/which/who) | **no-op** — already in B0's analyzer. |
+
+**One-line finding.** Every Aditya architecture element we had not
+reproduced — upstream title, BM25+, raw feedback weighting — **hurts our
+BM25 / PRF2 / softmax-RM3 pipeline**, in isolation and in every
+combination, because his pipeline is co-designed around all three at once
+and ours is tuned around Okapi + softmax. The title *signal* itself
+(final-position IDF lead-coverage) is real, and Phase 2's saturated-tf
+sharpens it by ~+0.0007 equal-domain nDCG. **LEADI3/LEADI4 is the
+ceiling for this engine.** The Cranfield/CACM fingerprint gaps
+(§Objective) are a property of Aditya's whole stack, not a single
+transplantable component.
+
+## Final cross-dataset comparison (real `retrieve()`, nDCG@10)
+
+| | TREC | Touché | SciFact | FiQA | NFC | Argu | SCID | Cranf | CACM | eqavg | MAP_eq | dev MAP@10 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **B0** | 0.7409 | 0.4509 | 0.6775 | 0.2301 | 0.3310 | 0.3496 | 0.1535 | 0.3012 | 0.4796 | 0.4191 | 0.2057 | 0.019517 |
+| **LEADI3** (leadi3-frozen) | 0.7422 | 0.4604 | 0.6648 | 0.2347 | 0.3330 | 0.3502 | 0.1576 | 0.3108 | 0.4768 | 0.4204 | 0.2052 | 0.019652 |
+| **LEADI4** rsqrt2 (recon) | 0.7431 | 0.4628 | 0.6646 | 0.2359 | 0.3322 | 0.3499 | 0.1590 | 0.3108 | 0.4780 | **0.4211** | **0.2057** | **0.019685** |
+| Aditya (public) | 0.7438 | 0.4533 | — | — | — | 0.3425 | 0.1555 | 0.3322 | 0.4942 | — | — | — |
+
+## Costs (clean-room, TREC-COVID)
+
+| | dev nDCG@10 | index.pack | build | q median | q p95 | probe zip | hash |
+|---|---:|---:|---:|---:|---:|---|---|
+| B0 | 0.74085 | 15,655,767 | 5.5 s | 2.3–2.9 ms | ~3.3 ms | `2023CS10076.zip` | b68f81b3 |
+| LEADI3 | 0.74219 | 16,397,770 (+4.74%) | ~10.8 s | 2.8 ms | 3.7 ms | `..._leadD_probe.zip` | 9a9e872a |
+| LEADI4 | 0.74310 | 16,492,122 (+5.34%) | ~11–13 s | 3.0 ms | **4.1 ms** | `..._leadi4_probe.zip` | 9cf557b7 |
+
+Est. hidden index: B0 10.44 MB → LEADI3 ~10.93 → LEADI4 ~10.99 (both
+~1.3 MB **smaller** than Aditya's 12.25). Size-score cost vs B0: LEADI3
+≈ −0.0019, LEADI4 ≈ −0.0022.
+
+## FINAL RECOMMENDATION — the single remaining hidden probe
+
+**The campaign found no material improvement over LEADI3.** LEADI4's
++0.0009 dev nDCG / +0.0007 equal-domain is the entire yield of a 6-phase
+reconstruction. The two lead candidates are near-identical in expected
+total score.
+
+Ranked:
+
+1. **LEADI4 `repeat_sqrt2` (recon HEAD `580b30e`, `2023CS10076_leadi4_probe.zip`)**
+   — best measured quality on every axis that matters: dev nDCG 0.74310
+   (+0.00225 vs B0), dev MAP 0.019685 (+0.000168), Touché 0.4628 (**above
+   Aditya**, and Touché is the canon's closest structural proxy for the
+   hidden set), equal-domain MAP **restored to B0** (LEADI3 has a −0.0005
+   regression there), CACM regression halved. Cost: +5.34% index (vs
+   +4.74%), p95 4.1 ms (vs 3.7 — marginally over the ~4 ms preference,
+   from the `_lead_bonus` tf lookup; optimisable to ~LEADI3 latency in
+   C++ if wanted). Clean-room verified, deterministic, 87/87 in-zip.
+2. **LEADI3 (`leadi3-frozen`, `2023CS10076_leadD_probe.zip`)** — the
+   conservative pick: smaller (+4.74%), faster (p95 3.7 ms), already the
+   frozen reference, dev nDCG 0.74219. The −0.0005 equal-domain MAP dip
+   is its only blemish.
+3. **B0** — fallback only. Do **not** spend the probe on it (no upside).
+
+**Recommendation: probe LEADI4 `repeat_sqrt2`** — it strictly dominates
+LEADI3 on quality (all 9 collections' aggregate, MAP, Touché) and the
+extra +0.6% index / +0.4 ms p95 are within the noise of the size/
+efficiency components. If the p95 > 4 ms is judged disqualifying, fall
+back to **LEADI3** (also a clean +EV probe over B0). Either way, the
+campaign's structural conclusion stands: nothing else in Aditya's
+architecture transfers to this engine.
+
+## Immutable references (unchanged)
+
+```
+B0        student-competition           hidden 0.2128 / 0.1180 / 10.44 MB   DO NOT MODIFY
+LEADI3    tag leadi3-frozen (4acbf9e)   hash 9a9e872a   probe ..._leadD_probe.zip
+LEADI4    student-aditya-recon HEAD     hash 9cf557b7   probe ..._leadi4_probe.zip
+```
+
+No hidden submission was made during this campaign.
